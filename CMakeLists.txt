@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(lightfeather_engine VERSION 1.11.0 LANGUAGES CXX)
+project(lightfeather_engine VERSION 1.12.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -20,16 +20,20 @@ add_subdirectory(deps/lightfeather-data)
 add_subdirectory(deps/lightfeather-ui)
 
 add_library(lightfeather_engine STATIC
+    include/lightfeather_audio.h
     include/lightfeather_engine.h
     include/lightfeather_jobs.h
     include/lightfeather_memory.h
+    src/lightfeather_audio.cpp
+    src/lightfeather_audio_internal.h
+    src/lightfeather_audio_wav.cpp
     src/lightfeather_engine.cpp
     src/lightfeather_jobs.cpp
     src/lightfeather_memory.cpp
 )
 
 target_include_directories(lightfeather_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(lightfeather_engine PUBLIC lightfeather_math lightfeather_input lightfeather_renderer lightfeather_data lightfeather_ui Threads::Threads)
+target_link_libraries(lightfeather_engine PUBLIC lightfeather_math lightfeather_input lightfeather_renderer lightfeather_data lightfeather_ui Threads::Threads ole32 uuid avrt)
 
 option(LIGHTFEATHER_ENGINE_BUILD_TESTS "Build LightFeather Engine integration tests" OFF)
 if(LIGHTFEATHER_ENGINE_BUILD_TESTS)
@@ -57,4 +61,11 @@ if(LIGHTFEATHER_ENGINE_BUILD_TESTS)
     target_compile_definitions(lightfeather_renderer PRIVATE LIGHTFEATHER_RENDERER_TESTING)
     target_compile_definitions(lightfeather_renderer_batch_test PRIVATE LIGHTFEATHER_RENDERER_TESTING)
     add_test(NAME lightfeather_renderer_batch COMMAND lightfeather_renderer_batch_test)
+
+    add_executable(lightfeather_audio_test tests/audio_test.cpp)
+    target_link_libraries(lightfeather_audio_test PRIVATE lightfeather_engine)
+    add_test(NAME lightfeather_audio COMMAND lightfeather_audio_test)
+
+    add_executable(lightfeather_audio_bench tests/audio_bench.cpp)
+    target_link_libraries(lightfeather_audio_bench PRIVATE lightfeather_engine)
 endif()

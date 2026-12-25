@@ -25,6 +25,19 @@ public:
             {  0.5f, -0.5f, 0.5f, 0.0f, 0.0f, -1.0f, 1.0f, 1.0f, 1.0f, 1.0f },
         };
         const uint32_t indices[] = { 0, 1, 2 };
+        auto& audio = engine.GetAudio();
+        bool audioReady = engine.HasAudio() && audio.IsOffline() && audio.IsReady();
+        if (audioReady) {
+            const float samples[2] = { 0.1f, 0.1f };
+            const auto sound = audio.CreateSound(samples, 1, 2, 48000);
+            const auto voice = audio.PlayVoice(sound);
+            float block[2] = {};
+            audioReady = sound != lightfeather::Audio::InvalidSound &&
+                         voice != lightfeather::Audio::InvalidVoice &&
+                         audio.RenderOffline(block, 1) &&
+                         block[0] > 0.099f && block[0] < 0.101f;
+        }
+        m_audioWorked = audioReady;
         const auto mesh = renderer.CreateMesh(vertices, 3, indices, 3);
         if (mesh == lightfeather::Renderer::InvalidMesh) return;
 
@@ -63,6 +76,7 @@ public:
     bool GraphicsInitialized() const { return m_graphicsInitialized; }
     bool JobsWorked() const { return m_jobsWorked; }
     bool FrameArenaWorked() const { return m_frameArenaWorked; }
+    bool AudioWorked() const { return m_audioWorked; }
 
 private:
     lightfeather::Engine* m_engine = nullptr;
@@ -71,6 +85,7 @@ private:
     bool m_jobsWorked = false;
     bool m_arenaValid = false;
     bool m_frameArenaWorked = false;
+    bool m_audioWorked = false;
 };
 
 } // namespace
@@ -79,6 +94,9 @@ int main() {
     lightfeather::EngineConfig config;
     config.windowTitle = L"LightFeather lifecycle test";
     config.windowClass = L"LightFeatherEngineLifecycleTestWindow";
+    config.audio.backend = lightfeather::AudioBackend::Offline;
+    config.audio.masterGain = 1.0f;
+    config.audio.compressor.enabled = false;
 
     lightfeather::Engine engine(config);
     for (int run = 0; run < 2; ++run) {
@@ -88,6 +106,7 @@ int main() {
         if (engine.Window() != nullptr) return 3;
         if (!game.GraphicsInitialized()) return 4;
         if (!game.JobsWorked() || engine.HasJobSystem()) return 5;
+        if (!game.AudioWorked() || engine.HasAudio()) return 7;
         if (!game.FrameArenaWorked() || !engine.FrameArena().IsValid() ||
             engine.FrameArena().AllocationCount() != 1 ||
             engine.FrameArena().Used() < sizeof(uint64_t)) return 6;

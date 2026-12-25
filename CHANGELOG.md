@@ -4,6 +4,19 @@ All notable changes to this project are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.12.0] - 2026-12-26
+
+### Added
+- `Audio` subsystem with a lock-free realtime command queue, 1–256 voice mixer, priority stealing, interpolation/pitch/looping, fades, and cumulative `AudioStats`.
+- Spatial audio: listener orientation, constant-power panning, inverse/linear/exponential distance rolloff, radial Doppler, spatial blend and per-voice occlusion low-pass filtering.
+- Music/Sfx/Ui/Voice buses with gain/mute/solo ramps, master gain, stereo-linked soft-knee compressor with makeup and a soft safety limiter.
+- Immutable float sound bank, memory/file WAV decoding for PCM 8/16/24/32, IEEE float 32/64 and `WAVE_FORMAT_EXTENSIBLE`, plus deferred sound destruction.
+- Event-driven WASAPI shared-mode backend with device mix-format conversion, MMCSS `Pro Audio` thread priority, configurable 10–200 ms buffering and graceful operation without an audio endpoint.
+- Deterministic `AudioBackend::Offline` renderer, 304-check audio test suite, live WASAPI smoke test and 64-voice spatial/compressor benchmark.
+
+### Changed
+- Added `EngineConfig::audio`, lazy `Engine::GetAudio()` / `HasAudio()` and automatic audio shutdown before renderer teardown.
+
 ## [1.11.0] - 2026-12-25
 
 ### Added

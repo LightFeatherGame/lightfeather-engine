@@ -1,5 +1,5 @@
 # LightFeather Engine
-> **Версия 1.11.0** · [CHANGELOG](CHANGELOG.md) · [Лицензия MIT](LICENSE) · [Релизы](https://github.com/LightFeatherGame/lightfeather-engine/releases)
+> **Версия 1.12.0** · [CHANGELOG](CHANGELOG.md) · [Лицензия MIT](LICENSE) · [Релизы](https://github.com/LightFeatherGame/lightfeather-engine/releases)
 
 [![Build](https://github.com/LightFeatherGame/lightfeather-engine/actions/workflows/build.yml/badge.svg)](https://github.com/LightFeatherGame/lightfeather-engine/actions/workflows/build.yml)
 
@@ -23,6 +23,7 @@ git clone --recurse-submodules https://github.com/LightFeatherGame/lightfeather-
 - `include/lightfeather_engine.h`, `src/lightfeather_engine.cpp` — окно Win32, игровой цикл, таймер, `IGame`, `Engine::Run(IGame&)`
 - `include/lightfeather_jobs.h`, `src/lightfeather_jobs.cpp` — многопоточный планировщик задач: очереди на воркерах с краживанием работы, `ParallelFor`, `JobHandle`, вложенные ожидания без взаимной блокировки, отмена очередей и backpressure
 - `include/lightfeather_memory.h`, `src/lightfeather_memory.cpp` — низкоуровневая `LinearArena` на зарезервированном диапазоне `VirtualAlloc`, коммит страниц по требованию, маркеры отката и статистика без блокировок
+- `include/lightfeather_audio.h`, `src/lightfeather_audio.cpp`, `src/lightfeather_audio_wav.cpp` — WASAPI-аудио, программный микшер, пространственный звук, шины, мастер-компрессор, лимитер и WAV-загрузчик
 - `LatencyContext` / `Engine::SetLowLatency` — маркеры кадра (input → simulation → render submit → DXGI present), статистика задержки и Reflex-подобное пейсинг-ожидание swap chain перед сэмплингом ввода. `renderSubmitMs` заканчивается перед вызовом `Present`, `presentMs` измеряет сам вызов, а `renderMs` сохраняет комбинированное значение для существующих клиентов. Настоящий NVIDIA Reflex требует закрытого SDK от NVIDIA, но использует тот же DXGI-механизм (waitable swap chain + максимальная очередь кадров 1).
 
 ## Планировщик задач
@@ -91,6 +92,55 @@ class ScratchExample final : public lightfeather::IGame {
 - `Capacity()`, `Committed()`, `Used()`, `Remaining()`, `PeakUsed()`, `AllocationCount()` и `FailedAllocationCount()` доступны для профилировщика и бюджетов без дополнительных накладных расходов.
 - `LinearArena` не потокобезопасна: один экземпляр должен использоваться одним потоком. Для параллельных временных буферов создайте отдельную арену на задачу или воркер. Конструктор `LinearArena(void* buffer, size_t size)` позволяет работать поверх уже выделенного буфера.
 - `Reset()` и `Rewind()` не вызывают деструкторы. Для нетривиальных объектов уничтожьте их явно до отката либо используйте обычные контейнеры.
+
+## Звук и микшер
+
+Аудиоподсистема создаётся лениво через `Engine::GetAudio()` с параметрами из `EngineConfig::audio`. В live-режиме она открывает default WASAPI render endpoint в shared режиме с событийной отдачей буфера, MMCSS-классом `Pro Audio` и конвертацией в формат микшера устройства. Если аудиоустройство недоступно, `Audio::IsReady()` остаётся `false`, а игра продолжает работать. Для детерминированных тестов, записи и оффлайн-рендера доступен `AudioBackend::Offline` и `RenderOffline()`.
+
+```cpp
+class SoundExample final : public lightfeather::IGame {
+    void Initialize(lightfeather::Engine& engine) override {
+        // EngineConfig::audio задаётся до Engine::Run(): backend, bufferDurationMs, masterGain.
+        audio = &engine.GetAudio();
+        footstep = audio->LoadWav("assets/footstep.wav");
+        audio->SetBusGain(lightfeather::AudioBus::Sfx, 0.85f);
+    }
+
+    void Update(float, lightfeather::Input&) override {
+        lightfeather::AudioListener listener;
+        listener.position = cameraPosition;
+        listener.forward = cameraForward;
+        listener.up = { 0.0f, 1.0f, 0.0f };
+        audio->SetListener(listener);
+
+        lightfeather::AudioPlaybackParams params;
+        params.gain = 0.7f;
+        params.minDistance = 1.0f;
+        params.maxDistance = 40.0f;
+        params.loop = true;
+        engineVoice = audio->PlaySpatial(footstep, emitterPosition, params);
+
+        lightfeather::AudioVoiceUpdate update;
+        update.fields = lightfeather::AudioVoiceUpdate::Position |
+                        lightfeather::AudioVoiceUpdate::Velocity;
+        update.position = emitterPosition;
+        update.velocity = emitterVelocity;
+        audio->UpdateVoice(engineVoice, update);
+    }
+
+    lightfeather::Audio* audio = nullptr;
+    lightfeather::SoundId footstep = lightfeather::Audio::InvalidSound;
+    lightfeather::VoiceId engineVoice = lightfeather::Audio::InvalidVoice;
+};
+```
+
+- **Звуковой банк:** `CreateSound()` копирует interleaved float PCM. `LoadWav()` / `LoadWavMemory()` декодируют PCM 8/16/24/32, IEEE float 32/64 и `WAVE_FORMAT_EXTENSIBLE`; поддерживаются `std::string`, `std::wstring` и буфер в памяти. Удаление звука отложено до подтверждения аудиопотоком, поэтому активные голоса не получают dangling pointer.
+- **Realtime-ядро:** команды передаются через фиксированную lock-free SPSC-очередь. Аудиопоток не выделяет память и не берёт mutex, использует предвыделенные голоса и буферы, denormal guard, короткие click-free рампы для шин/мастера и мягкий limiter (`0.95…1.0`). Переполнение очереди и потери голосов видны в `AudioStats`.
+- **Голоса:** до 256 активных голосов, приоритетное вытеснение самых старых низкоприоритетных источников, циклы, линейная интерполяция с независимым sample rate, pitch, громкость, панорама, fade-in и fade-out.
+- **Пространственный звук:** слушатель с `position/forward/up/velocity/worldScale`, constant-power панорамирование, режимы затухания `InverseDistance`, `Linear`, `Exponential` и `None`, `minDistance/maxDistance/rolloff`, радиальный Doppler и однополюсный occlusion-фильтр до 500 Гц.
+- **Микшер:** шины `Music`, `Sfx`, `Ui`, `Voice` с gain/mute/solo и мастер-шина `Master`. Общий stereo-linked компрессор поддерживает threshold, ratio, attack, release, soft knee и makeup; limiter защищает выход от перегрузки.
+- **Телеметрия:** `AudioStats` содержит active voices, rendered frames, dropped commands/voices, stolen voices, limited samples, peak/RMS и gain reduction компрессора. `AudioConfig::bufferDurationMs` задаёт целевой буфер WASAPI (10–200 мс, по умолчанию 20 мс).
+- **Проверки:** `lightfeather_audio_test` покрывает 2D/stereo микс, шины, приоритеты, spatial panning/rolloff/listener, pitch/loop/occlusion, fades, компрессор, limiter, WAV PCM/float/extensible и реальный WASAPI smoke-test. `lightfeather_audio_bench` измеряет 64-голосный spatial-микс с компрессором.
 
 ## Проверка рендерера
 `-DLIGHTFEATHER_ENGINE_BUILD_TESTS=ON` включает `lightfeather_renderer_batch_test`: он создаёт реальное DX11-устройство, читает пиксели back buffer и проверяет полный батч, переполнение без реаллокации, рост под одиночный большой `DrawTexturedRects`, scissor, смену текстур, resize и повторную инициализацию. Счётчики `RenderStats::capacityGrowths` и `batchOverflows` доступны в HUD профилировщика.

@@ -1,4 +1,5 @@
 #pragma once
+#include "lightfeather_audio.h"
 #include "lightfeather_input.h"
 #include "lightfeather_jobs.h"
 #include "lightfeather_memory.h"
@@ -43,6 +44,7 @@ struct EngineConfig {
     // Worker pool is created lazily by Engine::Jobs(), so games that do not
     // use jobs pay no thread or memory cost.
     JobSystemConfig jobs;
+    AudioConfig audio;
     size_t frameArenaReserveBytes = kDefaultFrameArenaReserveBytes;
     size_t frameArenaInitialCommitBytes = kDefaultFrameArenaInitialCommitBytes;
 };
@@ -117,6 +119,12 @@ public:
     const Input& GetInput() const { return m_input; }
     Renderer& GetRenderer() { return m_renderer; }
 
+    // Lazily initializes the engine-owned audio subsystem using m_config.audio.
+    // If no render endpoint is available, the object remains uninitialized
+    // (IsReady() == false) and the game continues without blocking.
+    Audio& GetAudio();
+    bool HasAudio() const { return m_audio != nullptr; }
+
     // Lazily creates the engine-owned worker pool using m_config.jobs.
     // Main-thread access; the pool is drained and released when Run() exits.
     JobSystem& Jobs();
@@ -156,7 +164,7 @@ public:
 
 private:
     static constexpr const char* kEngineName = "LightFeather Engine";
-    static constexpr const char* kEngineVersion = "1.11.0";
+    static constexpr const char* kEngineVersion = "1.12.0";
     static constexpr UINT_PTR kPumpTimerId = 1;
     static constexpr UINT kPumpTimerMs = 16;
 
@@ -183,6 +191,7 @@ private:
     Input m_input;
     Renderer m_renderer;
     std::unique_ptr<JobSystem> m_jobs;
+    std::unique_ptr<Audio> m_audio;
     LatencyContext m_latency;
     IGame* m_game = nullptr;
     LARGE_INTEGER m_freq = {};

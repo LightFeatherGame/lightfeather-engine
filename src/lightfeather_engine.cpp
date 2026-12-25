@@ -55,7 +55,16 @@ Engine::Engine(const EngineConfig& config)
       m_width(config.width), m_height(config.height) {}
 
 Engine::~Engine() {
+    m_audio.reset();
     m_jobs.reset();
+}
+
+Audio& Engine::GetAudio() {
+    if (!m_audio) {
+        m_audio = std::make_unique<Audio>();
+        m_audio->Initialize(m_config.audio);
+    }
+    return *m_audio;
 }
 
 JobSystem& Engine::Jobs() {
@@ -394,6 +403,8 @@ int Engine::Run(IGame& game) {
 
     if (!CreateWindowAndDevice()) {
         ShutdownWindowAndDevice();
+        if (m_audio) m_audio->Shutdown();
+        m_audio.reset();
         m_jobs.reset();
         g_activeEngine = nullptr;
         m_game = nullptr;
@@ -415,7 +426,9 @@ int Engine::Run(IGame& game) {
     if (m_hwnd) KillTimer(m_hwnd, kPumpTimerId);
     m_input.EnableRelativeMouse(m_hwnd, false);
     m_input.StopAllVibration();
-    // Drain jobs while game and renderer resources are still alive.
+    // Drain audio and jobs while game and renderer resources are still alive.
+    if (m_audio) m_audio->Shutdown();
+    m_audio.reset();
     m_jobs.reset();
     ShutdownWindowAndDevice();
     g_activeEngine = nullptr;
