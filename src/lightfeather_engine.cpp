@@ -208,11 +208,12 @@ void Engine::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         int w = LOWORD(lParam);
         int h = HIWORD(lParam);
         if (w > 0 && h > 0 && m_renderer.IsReady()) {
-            m_width = w;
-            m_height = h;
-            m_renderer.OnResize(w, h);
-            if (m_input.IsRelativeMouse()) m_input.EnableRelativeMouse(m_hwnd, true);
-            if (m_game) m_game->OnResize(w, h);
+            if (m_renderer.OnResize(w, h)) {
+                m_width = w;
+                m_height = h;
+                if (m_input.IsRelativeMouse()) m_input.EnableRelativeMouse(m_hwnd, true);
+                if (m_game) m_game->OnResize(w, h);
+            }
         }
         return;
     }
