@@ -285,7 +285,9 @@ void Engine::TickFrame() {
     m_inTick = true;
 
     m_latency.BeginFrame();
-    if (m_latency.IsLowLatency() && !m_inModalLoop) m_renderer.WaitForFrameLatency();
+    // Always pace on the waitable swap chain when available. This prevents the
+    // CPU from queueing ahead and reduces Present jitter/stutter in windowed mode.
+    if (!m_inModalLoop) m_renderer.WaitForFrameLatency();
     m_latency.SetMarker(LatencyMarker::InputSample);
 
     // Snapshot previous input state before dispatching this frame's messages.
