@@ -6,6 +6,25 @@ class QuitImmediately final : public lightfeather::IGame {
 public:
     void Initialize(lightfeather::Engine& engine) override {
         m_window = engine.Window();
+        auto& renderer = engine.GetRenderer();
+        const lightfeather::Vertex3D vertices[] = {
+            { -0.5f, -0.5f, 0.5f, 0.0f, 0.0f, -1.0f, 1.0f, 1.0f, 1.0f, 1.0f },
+            {  0.0f,  0.5f, 0.5f, 0.0f, 0.0f, -1.0f, 1.0f, 1.0f, 1.0f, 1.0f },
+            {  0.5f, -0.5f, 0.5f, 0.0f, 0.0f, -1.0f, 1.0f, 1.0f, 1.0f, 1.0f },
+        };
+        const uint32_t indices[] = { 0, 1, 2 };
+        const auto mesh = renderer.CreateMesh(vertices, 3, indices, 3);
+        if (mesh == lightfeather::Renderer::InvalidMesh) return;
+
+        lightfeather::Render3DParams scene;
+        renderer.Begin3D(scene);
+        lightfeather::MaterialParams reflectiveMaterial;
+        reflectiveMaterial.reflectivity = 0.75f;
+        reflectiveMaterial.roughness = 0.2f;
+        renderer.DrawMesh(mesh, lightfeather::Mat4{},
+                          lightfeather::Color{ 1.0f, 1.0f, 1.0f, 1.0f }, reflectiveMaterial);
+        renderer.End3D();
+        m_graphicsInitialized = renderer.Stats().meshDraws > 0;
     }
 
     void OnResize(int, int) override {}
@@ -14,9 +33,11 @@ public:
     bool WantsQuit() const override { return true; }
 
     HWND Window() const { return m_window; }
+    bool GraphicsInitialized() const { return m_graphicsInitialized; }
 
 private:
     HWND m_window = nullptr;
+    bool m_graphicsInitialized = false;
 };
 
 } // namespace
@@ -32,6 +53,7 @@ int main() {
         if (engine.Run(game) != 0) return 1;
         if (!game.Window() || IsWindow(game.Window())) return 2;
         if (engine.Window() != nullptr) return 3;
+        if (!game.GraphicsInitialized()) return 4;
     }
 
     return 0;

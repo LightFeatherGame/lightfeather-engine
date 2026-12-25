@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] - 2026-12-25
+
+### Added
+- Procedural sky/ground reflections for 3D materials, with per-material reflectivity and roughness controls and per-scene environment colors.
+
+### Changed
+- Updated lightfeather-renderer to 1.8.0.
+
 ## [1.6.1] - 2026-12-25
 
 ### Fixed
