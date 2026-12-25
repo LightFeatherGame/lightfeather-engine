@@ -1,0 +1,156 @@
+#pragma once
+#include "lightfeather_input.h"
+#include "lightfeather_renderer.h"
+#include <windows.h>
+#include <cstdint>
+#include <string>
+
+// ------------------------------------------------------------
+// LightFeather Engine - core (window, game loop, subsystems)
+// Knows nothing about any specific game: games implement IGame.
+// ------------------------------------------------------------
+namespace lightfeather {
+
+class Engine;
+
+class IGame {
+public:
+    virtual ~IGame() = default;
+    virtual void Initialize(Engine& engine) = 0;
+    virtual void OnResize(int width, int height) = 0;
+    virtual void Update(float dt, Input& input) = 0;
+    virtual void Render(Renderer& renderer) = 0;
+    virtual bool WantsQuit() const = 0;
+};
+
+struct EngineConfig {
+    // Default Win32 window parameters used when no explicit configuration is provided.
+    static constexpr const wchar_t* kDefaultWindowTitle = L"LightFeather Engine";
+    static constexpr const wchar_t* kDefaultWindowClass = L"LightFeatherEngineWindow";
+    static constexpr int kDefaultWidth = 960;  // client area width in pixels
+    static constexpr int kDefaultHeight = 720; // client area height in pixels
+
+    std::wstring windowTitle = kDefaultWindowTitle;
+    std::wstring windowClass = kDefaultWindowClass;
+    int width = kDefaultWidth;
+    int height = kDefaultHeight;
+};
+
+// ------------------------------------------------------------
+// Latency markers + stats (Reflex-style).
+// The engine brackets input sampling, simulation and present with
+// markers, and optionally waits on the swap chain before sampling
+// input so the CPU stays as close to the GPU as possible.
+// A real NVIDIA Reflex backend can be plugged in later: the SDK is
+// proprietary and requires NVIDIA's closed runtime, but it uses the
+// same marker/sleep shape exposed here.
+// ------------------------------------------------------------
+enum class LatencyMarker : int {
+    InputSample = 0,
+    SimulationStart,
+    SimulationEnd,
+    RenderSubmitStart,
+    RenderSubmitEnd,
+    PresentStart,
+    PresentEnd,
+    Count
+};
+
+struct LatencyStats {
+    uint64_t frameId = 0;
+    float frameMs = 0.0f;          // whole frame (CPU)
+    float waitMs = 0.0f;           // frame start -> input sample (swap chain / pacing wait)
+    float inputPumpMs = 0.0f;      // input sample -> simulation start (message pump + input)
+    float simulationMs = 0.0f;     // game update
+    float renderSubmitMs = 0.0f;   // render + command submission
+    float presentMs = 0.0f;        // present (may include vsync wait)
+    float renderMs = 0.0f;         // legacy: render submit + present
+    float inputToPresentMs = 0.0f; // sampled input -> frame presented
+    float averageFrameMs = 0.0f;
+    float averageLatencyMs = 0.0f;
+};
+
+class LatencyContext {
+public:
+    LatencyContext();
+    void BeginFrame();
+    void SetMarker(LatencyMarker marker);
+    void EndFrame();
+    void SetLowLatency(bool enabled) { m_lowLatency = enabled; }
+    bool IsLowLatency() const { return m_lowLatency; }
+    LatencyStats GetStats() const { return m_stats; }
+    double NowMs() const;
+
+private:
+    static constexpr int MarkerCount = (int)LatencyMarker::Count;
+    double m_markerTime[MarkerCount] = {};
+    double m_frameStart = 0.0;
+    uint64_t m_frameId = 0;
+    bool m_lowLatency = false;
+    double m_ticksToMs = 0.0;
+    LatencyStats m_stats;
+};
+
+class Engine {
+public:
+    Engine();
+    explicit Engine(const EngineConfig& config);
+
+    int Run(IGame& game);
+
+    Input& GetInput() { return m_input; }
+    const Input& GetInput() const { return m_input; }
+    Renderer& GetRenderer() { return m_renderer; }
+
+    int Width() const { return m_width; }
+    int Height() const { return m_height; }
+    HWND Window() const { return m_hwnd; }
+
+    void SetRelativeMouse(bool enable) { m_input.EnableRelativeMouse(m_hwnd, enable); }
+
+    // Low latency: 1 queued frame + waitable swap chain pacing.
+    void SetLowLatency(bool enabled);
+    void SetVSync(bool enabled) { m_renderer.SetVSync(enabled); }
+    bool IsVSync() const { return m_renderer.IsVSync(); }
+    void SetPostProcess(const PostProcessParams& params) { m_renderer.SetPostProcess(params); }
+    void SetPostProcessPreset(PostProcessPreset preset) { m_renderer.SetPostProcessPreset(preset); }
+    PostProcessPreset GetPostProcessPreset() const { return m_renderer.GetPostProcessPreset(); }
+    bool IsLowLatency() const { return m_latency.IsLowLatency(); }
+    LatencyContext& GetLatency() { return m_latency; }
+    const LatencyContext& GetLatency() const { return m_latency; }
+
+    const char* Name() const { return kEngineName; }
+    const char* Version() const { return kEngineVersion; }
+
+    // Called by window procedure
+    void HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+    bool IsRunning() const { return m_running; }
+    void Stop() { m_running = false; }
+
+private:
+    static constexpr const char* kEngineName = "LightFeather Engine";
+    static constexpr const char* kEngineVersion = "1.1.0";
+    static constexpr UINT_PTR kPumpTimerId = 1;
+    static constexpr UINT kPumpTimerMs = 16;
+
+    bool CreateWindowAndDevice();
+    void TickFrame();
+
+    EngineConfig m_config;
+    HWND m_hwnd = nullptr;
+    // Current client size; initialized from m_config by the constructors (single source of truth).
+    int m_width = 0;
+    int m_height = 0;
+    bool m_running = true;
+    bool m_inModalLoop = false;
+    bool m_inTick = false;
+
+    Input m_input;
+    Renderer m_renderer;
+    LatencyContext m_latency;
+    IGame* m_game = nullptr;
+    LARGE_INTEGER m_freq = {};
+    LARGE_INTEGER m_lastTick = {};
+};
+
+} // namespace lightfeather

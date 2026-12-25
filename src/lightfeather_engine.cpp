@@ -1,0 +1,370 @@
+﻿#include "lightfeather_engine.h"
+#include <windowsx.h>
+
+namespace lightfeather {
+namespace {
+
+// HID usage page/usage for registering raw mouse input:
+// Generic Desktop Controls (0x01) -> Mouse (0x02).
+constexpr USHORT kHidUsagePageGenericDesktop = 0x01;
+constexpr USHORT kHidUsageMouse = 0x02;
+constexpr UINT kRawInputDeviceCount = 1;
+
+// Conversion from QueryPerformanceCounter ticks to milliseconds.
+constexpr double kMillisecondsPerSecond = 1000.0;
+
+// A zero timestamp means the latency marker has not been recorded this frame.
+constexpr double kMarkerUnsetMs = 0.0;
+
+// Exponential moving average weight for smoothed frame/latency statistics.
+constexpr float kAverageSmoothingAlpha = 0.1f;
+constexpr uint64_t kFirstFrameId = 1;
+
+// Queued frames allowed by DXGI: 1 in low-latency mode, 2 in normal mode.
+constexpr unsigned kLowLatencyFrameLatency = 1;
+constexpr unsigned kDefaultFrameLatency = 2;
+
+// Simulation dt bounds: negative/oversized deltas are clamped to avoid huge steps.
+constexpr float kMinDeltaSeconds = 0.0f;
+constexpr float kMaxDeltaSeconds = 0.1f;
+
+// Process/loop exit codes.
+constexpr int kRunFailure = -1;
+constexpr int kRunSuccess = 0;
+constexpr int kQuitExitCode = 0;
+
+Engine* g_activeEngine = nullptr;
+
+} // namespace
+
+static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (g_activeEngine) {
+        g_activeEngine->HandleMessage(hwnd, msg, wParam, lParam);
+    }
+    if (msg == WM_XBUTTONDOWN || msg == WM_XBUTTONUP) return TRUE;
+    return DefWindowProc(hwnd, msg, wParam, lParam);
+}
+
+// Both constructors take the initial client size from EngineConfig.
+Engine::Engine() : m_width(m_config.width), m_height(m_config.height) {}
+
+Engine::Engine(const EngineConfig& config)
+    : m_config(config), m_width(config.width), m_height(config.height) {}
+
+bool Engine::CreateWindowAndDevice() {
+    WNDCLASSEXW wc = {};
+    wc.cbSize = sizeof(wc);
+    wc.style = CS_HREDRAW | CS_VREDRAW | CS_OWNDC;
+    wc.lpfnWndProc = WndProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+    // Win32 encodes system-color brushes as (COLOR_* + 1).
+    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    wc.lpszClassName = m_config.windowClass.c_str();
+
+    if (!RegisterClassExW(&wc)) {
+        MessageBoxW(nullptr, L"Failed to register window class.", m_config.windowTitle.c_str(),
+            MB_ICONERROR | MB_OK);
+        return false;
+    }
+
+    RECT rc = { 0, 0, m_width, m_height };
+    AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
+    int winW = rc.right - rc.left;
+    int winH = rc.bottom - rc.top;
+
+    m_hwnd = CreateWindowExW(
+        0, m_config.windowClass.c_str(), m_config.windowTitle.c_str(),
+        WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, winW, winH,
+        nullptr, nullptr, wc.hInstance, nullptr);
+
+    if (!m_hwnd) {
+        MessageBoxW(nullptr, L"Failed to create window.", m_config.windowTitle.c_str(),
+            MB_ICONERROR | MB_OK);
+        return false;
+    }
+
+    ShowWindow(m_hwnd, SW_SHOW);
+    UpdateWindow(m_hwnd);
+
+    m_input.SetWindowHandle(m_hwnd);
+
+    // Raw mouse input: precise deltas for pointer-lock/FPS control.
+    RAWINPUTDEVICE rid = {};
+    rid.usUsagePage = kHidUsagePageGenericDesktop;
+    rid.usUsage = kHidUsageMouse;
+    rid.dwFlags = 0;
+    rid.hwndTarget = m_hwnd;
+    RegisterRawInputDevices(&rid, kRawInputDeviceCount, sizeof(rid));
+
+    if (!m_renderer.Initialize(m_hwnd, m_width, m_height)) {
+        MessageBoxW(nullptr, L"Failed to initialize DirectX 11 renderer.", m_config.windowTitle.c_str(),
+            MB_ICONERROR | MB_OK);
+        return false;
+    }
+
+    return true;
+}
+
+void Engine::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    switch (msg) {
+    case WM_CLOSE:
+        Stop();
+        DestroyWindow(hwnd);
+        return;
+    case WM_DESTROY:
+        PostQuitMessage(kQuitExitCode);
+        return;
+
+    // --- Keyboard ---
+    case WM_KEYDOWN:
+    case WM_SYSKEYDOWN:
+        if (wParam < Input::KeyCount) m_input.OnKeyDown((uint32_t)wParam);
+        return;
+    case WM_KEYUP:
+    case WM_SYSKEYUP:
+        if (wParam < Input::KeyCount) m_input.OnKeyUp((uint32_t)wParam);
+        return;
+
+    // --- Character input ---
+    case WM_CHAR:
+        m_input.OnChar((wchar_t)wParam);
+        return;
+
+    // --- Mouse ---
+    case WM_LBUTTONDOWN: m_input.OnMouseDown((int)MouseButton::Left); SetCapture(hwnd); return;
+    case WM_LBUTTONUP:   m_input.OnMouseUp((int)MouseButton::Left); ReleaseCapture(); return;
+    case WM_RBUTTONDOWN: m_input.OnMouseDown((int)MouseButton::Right); return;
+    case WM_RBUTTONUP:   m_input.OnMouseUp((int)MouseButton::Right); return;
+    case WM_MBUTTONDOWN: m_input.OnMouseDown((int)MouseButton::Middle); return;
+    case WM_MBUTTONUP:   m_input.OnMouseUp((int)MouseButton::Middle); return;
+    case WM_XBUTTONDOWN:
+        m_input.OnMouseDown(GET_XBUTTON_WPARAM(wParam) == XBUTTON1 ? (int)MouseButton::X1 : (int)MouseButton::X2);
+        return;
+    case WM_XBUTTONUP:
+        m_input.OnMouseUp(GET_XBUTTON_WPARAM(wParam) == XBUTTON1 ? (int)MouseButton::X1 : (int)MouseButton::X2);
+        return;
+    case WM_MOUSEMOVE:
+        m_input.OnMouseMove(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
+        return;
+    case WM_MOUSEWHEEL:
+        m_input.OnMouseWheel((float)GET_WHEEL_DELTA_WPARAM(wParam) / (float)WHEEL_DELTA);
+        return;
+
+    // --- Raw input (WM_INPUT) ---
+    case WM_INPUT: {
+        UINT size = 0;
+        GetRawInputData((HRAWINPUT)lParam, RID_INPUT, nullptr, &size, sizeof(RAWINPUTHEADER));
+        if (size > 0 && size <= sizeof(RAWINPUT)) {
+            RAWINPUT raw = {};
+            if (GetRawInputData((HRAWINPUT)lParam, RID_INPUT, &raw, &size,
+                                sizeof(RAWINPUTHEADER)) == size &&
+                raw.header.dwType == RIM_TYPEMOUSE &&
+                (raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) == 0) {
+                m_input.OnRawMouseMove(raw.data.mouse.lLastX, raw.data.mouse.lLastY);
+            }
+        }
+        return; // DefWindowProc still gets WM_INPUT from WndProc for cleanup
+    }
+
+    case WM_KILLFOCUS:
+        m_input.Reset();
+        return;
+
+    case WM_ENTERSIZEMOVE:
+        // During modal move/size Windows owns the message loop; a timer keeps
+        // the game updating/rendering instead of looking frozen.
+        m_inModalLoop = true;
+        SetTimer(hwnd, kPumpTimerId, kPumpTimerMs, nullptr);
+        return;
+    case WM_EXITSIZEMOVE:
+        m_inModalLoop = false;
+        KillTimer(hwnd, kPumpTimerId);
+        return;
+    case WM_TIMER:
+        if (wParam == kPumpTimerId && m_running && m_game && !m_inTick) {
+            TickFrame();
+        }
+        return;
+
+    case WM_SIZE: {
+        int w = LOWORD(lParam);
+        int h = HIWORD(lParam);
+        if (w > 0 && h > 0 && m_renderer.IsReady()) {
+            m_width = w;
+            m_height = h;
+            m_renderer.OnResize(w, h);
+            if (m_input.IsRelativeMouse()) m_input.EnableRelativeMouse(m_hwnd, true);
+            if (m_game) m_game->OnResize(w, h);
+        }
+        return;
+    }
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        BeginPaint(hwnd, &ps);
+        EndPaint(hwnd, &ps);
+        return;
+    }
+    default:
+        return;
+    }
+}
+
+// ------------------------------------------------------------
+// LatencyContext
+// ------------------------------------------------------------
+LatencyContext::LatencyContext() {
+    LARGE_INTEGER freq;
+    QueryPerformanceFrequency(&freq);
+    m_ticksToMs = kMillisecondsPerSecond / (double)freq.QuadPart;
+}
+
+double LatencyContext::NowMs() const {
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    return (double)now.QuadPart * m_ticksToMs;
+}
+
+void LatencyContext::BeginFrame() {
+    ++m_frameId;
+    m_frameStart = NowMs();
+    for (auto& t : m_markerTime) t = kMarkerUnsetMs;
+}
+
+void LatencyContext::SetMarker(LatencyMarker marker) {
+    const int index = (int)marker;
+    if (index < 0 || index >= MarkerCount) return;
+    m_markerTime[index] = NowMs();
+}
+
+void LatencyContext::EndFrame() {
+    const double now = NowMs();
+    auto span = [this](LatencyMarker a, LatencyMarker b) -> float {
+        const double ta = m_markerTime[(int)a];
+        const double tb = m_markerTime[(int)b];
+        return (ta > kMarkerUnsetMs && tb > kMarkerUnsetMs && tb >= ta)
+            ? (float)(tb - ta) : 0.0f;
+    };
+
+    LatencyStats s;
+    s.frameId = m_frameId;
+    s.frameMs = (float)(now - m_frameStart);
+    s.waitMs = span(LatencyMarker::InputSample, LatencyMarker::InputSample); // placeholder, fixed below
+    // wait = frame start -> input sample
+    {
+        const double inputSample = m_markerTime[(int)LatencyMarker::InputSample];
+        s.waitMs = (inputSample > kMarkerUnsetMs && inputSample >= m_frameStart)
+            ? (float)(inputSample - m_frameStart) : 0.0f;
+    }
+    s.inputPumpMs = span(LatencyMarker::InputSample, LatencyMarker::SimulationStart);
+    s.simulationMs = span(LatencyMarker::SimulationStart, LatencyMarker::SimulationEnd);
+    s.renderSubmitMs = span(LatencyMarker::RenderSubmitStart, LatencyMarker::RenderSubmitEnd);
+    s.presentMs = span(LatencyMarker::PresentStart, LatencyMarker::PresentEnd);
+    s.renderMs = s.renderSubmitMs; // legacy alias
+    s.inputToPresentMs = span(LatencyMarker::InputSample, LatencyMarker::PresentEnd);
+
+    const float alpha = kAverageSmoothingAlpha;
+    if (m_frameId <= kFirstFrameId) {
+        s.averageFrameMs = s.frameMs;
+        s.averageLatencyMs = s.inputToPresentMs;
+    } else {
+        s.averageFrameMs = m_stats.averageFrameMs + alpha * (s.frameMs - m_stats.averageFrameMs);
+        s.averageLatencyMs = m_stats.averageLatencyMs + alpha * (s.inputToPresentMs - m_stats.averageLatencyMs);
+    }
+    m_stats = s;
+}
+
+void Engine::SetLowLatency(bool enabled) {
+    m_latency.SetLowLatency(enabled);
+    m_renderer.SetMaximumFrameLatency(enabled ? kLowLatencyFrameLatency : kDefaultFrameLatency);
+}
+
+void Engine::TickFrame() {
+    if (!m_running || !m_game || m_inTick) return;
+    m_inTick = true;
+
+    m_latency.BeginFrame();
+    if (m_latency.IsLowLatency() && !m_inModalLoop) m_renderer.WaitForFrameLatency();
+    m_latency.SetMarker(LatencyMarker::InputSample);
+
+    // Snapshot previous input state before dispatching this frame's messages.
+    m_input.BeginFrame();
+
+    if (!m_inModalLoop) {
+        MSG msg = {};
+        while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            if (msg.message == WM_QUIT) {
+                Stop();
+                m_inTick = false;
+                return;
+            }
+            TranslateMessage(&msg);
+            DispatchMessage(&msg);
+        }
+    }
+    if (!m_running || !m_game) {
+        m_inTick = false;
+        return;
+    }
+
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    float dt = static_cast<float>(now.QuadPart - m_lastTick.QuadPart) /
+               static_cast<float>(m_freq.QuadPart);
+    m_lastTick = now;
+    if (dt < kMinDeltaSeconds) dt = kMinDeltaSeconds;
+    if (dt > kMaxDeltaSeconds) dt = kMaxDeltaSeconds;
+
+    m_input.Tick(dt);
+
+    m_latency.SetMarker(LatencyMarker::SimulationStart);
+    m_game->Update(dt, m_input);
+    m_latency.SetMarker(LatencyMarker::SimulationEnd);
+
+    if (m_game->WantsQuit()) {
+        Stop();
+        PostMessage(m_hwnd, WM_CLOSE, 0, 0);
+        m_inTick = false;
+        return;
+    }
+
+    m_latency.SetMarker(LatencyMarker::RenderSubmitStart);
+    m_latency.SetMarker(LatencyMarker::PresentStart);
+    m_game->Render(m_renderer);
+    m_latency.SetMarker(LatencyMarker::PresentEnd);
+    m_latency.SetMarker(LatencyMarker::RenderSubmitEnd);
+    m_latency.EndFrame();
+    m_inTick = false;
+}
+
+int Engine::Run(IGame& game) {
+    m_game = &game;
+    g_activeEngine = this;
+    m_running = true;
+
+    if (!CreateWindowAndDevice()) {
+        g_activeEngine = nullptr;
+        return kRunFailure;
+    }
+
+    game.Initialize(*this);
+
+    QueryPerformanceFrequency(&m_freq);
+    QueryPerformanceCounter(&m_lastTick);
+
+    while (m_running) {
+        TickFrame();
+        if (!m_running) break;
+    }
+
+    KillTimer(m_hwnd, kPumpTimerId);
+    m_input.EnableRelativeMouse(m_hwnd, false);
+    m_input.StopAllVibration();
+    m_renderer.Shutdown();
+    g_activeEngine = nullptr;
+    m_game = nullptr;
+    return kRunSuccess;
+}
+
+} // namespace lightfeather

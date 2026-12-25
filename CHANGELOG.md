@@ -1,0 +1,22 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.1.0] - 2026-12-25
+
+### Added
+- `Engine::SetPostProcess`, `SetPostProcessPreset` and `GetPostProcessPreset` forwarders to `lightfeather-renderer`, so games can configure post-processing without reaching into the renderer directly.
+- Updated `lightfeather-renderer` submodule to `1.2.0` (indexed 3D mesh pipeline and post-processing chain).
+
+## [1.0.0] - 2026-12-24
+
+### Добавлено
+- Ядро движка: Win32-окно, игровой цикл с таймером, интерфейс `IGame`, `EngineConfig`, `Engine::Run(IGame&)`.
+- `LatencyContext` и `SetLowLatency`: маркеры кадра (input → simulation → present), статистика задержки и DXGI-пейсинг (waitable swap chain, 1 кадр в очереди) перед сэмплингом ввода.
+
+### Изменено
+- Все константы окна, цикла и задержки вынесены в именованные значения; `.gitmodules` дополнен полями `branch` для всех подсистем.
+- Подмодули обновлены до релизов `v1.0.0`: `lightfeather-math`, `lightfeather-input`, `lightfeather-renderer`, `lightfeather-data`, `lightfeather-ui`.
+- Единая версия `1.0.0` в `Engine::Version()`, CMake и документации.

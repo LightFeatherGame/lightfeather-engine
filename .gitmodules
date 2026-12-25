@@ -1,0 +1,20 @@
+[submodule "deps/lightfeather-math"]
+	path = deps/lightfeather-math
+	url = https://github.com/LightFeatherGame/lightfeather-math.git
+	branch = main
+[submodule "deps/lightfeather-input"]
+	path = deps/lightfeather-input
+	url = https://github.com/LightFeatherGame/lightfeather-input.git
+	branch = main
+[submodule "deps/lightfeather-renderer"]
+	path = deps/lightfeather-renderer
+	url = https://github.com/LightFeatherGame/lightfeather-renderer.git
+	branch = main
+[submodule "deps/lightfeather-data"]
+	path = deps/lightfeather-data
+	url = https://github.com/LightFeatherGame/lightfeather-data.git
+	branch = main
+[submodule "deps/lightfeather-ui"]
+	path = deps/lightfeather-ui
+	url = https://github.com/LightFeatherGame/lightfeather-ui.git
+	branch = main

@@ -1,0 +1,23 @@
+﻿# Build outputs
+/build/
+/build-*/
+/out/
+
+# IDE
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.sln
+*.vcxproj*
+*.DS_Store
+
+# Compiled
+*.exe
+*.obj
+*.pdb
+*.ilk
+
+# OpenCode local
+.aiforopenide/
