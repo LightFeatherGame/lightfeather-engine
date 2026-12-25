@@ -129,17 +129,19 @@ public:
 
 private:
     static constexpr const char* kEngineName = "LightFeather Engine";
-    static constexpr const char* kEngineVersion = "1.6.0";
+    static constexpr const char* kEngineVersion = "1.6.1";
     static constexpr UINT_PTR kPumpTimerId = 1;
     static constexpr UINT kPumpTimerMs = 16;
 
     bool CreateWindowAndDevice();
+    void ShutdownWindowAndDevice();
     void TickFrame();
     static void OnPresentBegin(void* context);
     static void OnPresentEnd(void* context);
 
     EngineConfig m_config;
     HWND m_hwnd = nullptr;
+    bool m_windowClassRegistered = false;
     // Current client size; initialized from m_config by the constructors (single source of truth).
     int m_width = 0;
     int m_height = 0;

@@ -31,7 +31,6 @@ constexpr float kMaxDeltaSeconds = 0.1f;
 // Process/loop exit codes.
 constexpr int kRunFailure = -1;
 constexpr int kRunSuccess = 0;
-constexpr int kQuitExitCode = 0;
 
 Engine* g_activeEngine = nullptr;
 
@@ -67,6 +66,7 @@ bool Engine::CreateWindowAndDevice() {
             MB_ICONERROR | MB_OK);
         return false;
     }
+    m_windowClassRegistered = true;
 
     RECT rc = { 0, 0, m_width, m_height };
     AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
@@ -107,6 +107,21 @@ bool Engine::CreateWindowAndDevice() {
     return true;
 }
 
+void Engine::ShutdownWindowAndDevice() {
+    m_renderer.SetPresentCallbacks(nullptr, nullptr, nullptr);
+    m_renderer.Shutdown();
+
+    if (m_hwnd) {
+        DestroyWindow(m_hwnd);
+        m_hwnd = nullptr;
+    }
+
+    if (m_windowClassRegistered &&
+        UnregisterClassW(m_config.windowClass.c_str(), GetModuleHandleW(nullptr))) {
+        m_windowClassRegistered = false;
+    }
+}
+
 void Engine::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
     case WM_CLOSE:
@@ -114,7 +129,8 @@ void Engine::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         DestroyWindow(hwnd);
         return;
     case WM_DESTROY:
-        PostQuitMessage(kQuitExitCode);
+        if (hwnd == m_hwnd) m_hwnd = nullptr;
+        Stop();
         return;
 
     // --- Keyboard ---
@@ -334,7 +350,6 @@ void Engine::TickFrame() {
 
     if (m_game->WantsQuit()) {
         Stop();
-        PostMessage(m_hwnd, WM_CLOSE, 0, 0);
         m_inTick = false;
         return;
     }
@@ -351,7 +366,9 @@ int Engine::Run(IGame& game) {
     m_running = true;
 
     if (!CreateWindowAndDevice()) {
+        ShutdownWindowAndDevice();
         g_activeEngine = nullptr;
+        m_game = nullptr;
         return kRunFailure;
     }
 
@@ -367,11 +384,10 @@ int Engine::Run(IGame& game) {
         if (!m_running) break;
     }
 
-    KillTimer(m_hwnd, kPumpTimerId);
+    if (m_hwnd) KillTimer(m_hwnd, kPumpTimerId);
     m_input.EnableRelativeMouse(m_hwnd, false);
     m_input.StopAllVibration();
-    m_renderer.SetPresentCallbacks(nullptr, nullptr, nullptr);
-    m_renderer.Shutdown();
+    ShutdownWindowAndDevice();
     g_activeEngine = nullptr;
     m_game = nullptr;
     return kRunSuccess;

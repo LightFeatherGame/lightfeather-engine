@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.1] - 2026-12-25
+
+### Fixed
+- Engine shutdown now destroys its window and unregisters its Win32 class after normal quit, `WantsQuit()`, and renderer initialization failure.
+- Destroying the engine window stops the engine loop without leaving a queued `WM_QUIT` message for a later run.
+
 ## [1.6.0] - 2026-12-25
 
 ### Fixed
