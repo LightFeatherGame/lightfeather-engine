@@ -1,4 +1,5 @@
 #include "lightfeather_engine.h"
+#include <atomic>
 
 namespace {
 
@@ -6,6 +7,15 @@ class QuitImmediately final : public lightfeather::IGame {
 public:
     void Initialize(lightfeather::Engine& engine) override {
         m_window = engine.Window();
+        auto& jobs = engine.Jobs();
+        std::atomic<uint64_t> sum{ 0 };
+        jobs.ParallelFor(size_t{ 4096 }, size_t{ 64 }, [&sum](size_t i) {
+            sum.fetch_add(i, std::memory_order_relaxed);
+        });
+        lightfeather::JobHandle probe = jobs.Submit([]() {});
+        probe.Wait();
+        m_jobsWorked = engine.HasJobSystem() && probe.IsDone() &&
+                       sum.load(std::memory_order_relaxed) == (4095ull * 4096ull / 2ull);
         auto& renderer = engine.GetRenderer();
         const lightfeather::Vertex3D vertices[] = {
             { -0.5f, -0.5f, 0.5f, 0.0f, 0.0f, -1.0f, 1.0f, 1.0f, 1.0f, 1.0f },
@@ -40,10 +50,12 @@ public:
 
     HWND Window() const { return m_window; }
     bool GraphicsInitialized() const { return m_graphicsInitialized; }
+    bool JobsWorked() const { return m_jobsWorked; }
 
 private:
     HWND m_window = nullptr;
     bool m_graphicsInitialized = false;
+    bool m_jobsWorked = false;
 };
 
 } // namespace
@@ -60,6 +72,7 @@ int main() {
         if (!game.Window() || IsWindow(game.Window())) return 2;
         if (engine.Window() != nullptr) return 3;
         if (!game.GraphicsInitialized()) return 4;
+        if (!game.JobsWorked() || engine.HasJobSystem()) return 5;
     }
 
     return 0;

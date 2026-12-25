@@ -1,5 +1,6 @@
 #pragma once
 #include "lightfeather_input.h"
+#include "lightfeather_jobs.h"
 #include "lightfeather_renderer.h"
 #include <windows.h>
 #include <cstdint>
@@ -34,6 +35,10 @@ struct EngineConfig {
     std::wstring windowClass = kDefaultWindowClass;
     int width = kDefaultWidth;
     int height = kDefaultHeight;
+
+    // Worker pool is created lazily by Engine::Jobs(), so games that do not
+    // use jobs pay no thread or memory cost.
+    JobSystemConfig jobs;
 };
 
 // ------------------------------------------------------------
@@ -95,12 +100,21 @@ class Engine {
 public:
     Engine();
     explicit Engine(const EngineConfig& config);
+    ~Engine();
+
+    Engine(const Engine&) = delete;
+    Engine& operator=(const Engine&) = delete;
 
     int Run(IGame& game);
 
     Input& GetInput() { return m_input; }
     const Input& GetInput() const { return m_input; }
     Renderer& GetRenderer() { return m_renderer; }
+
+    // Lazily creates the engine-owned worker pool using m_config.jobs.
+    // Main-thread access; the pool is drained and released when Run() exits.
+    JobSystem& Jobs();
+    bool HasJobSystem() const { return m_jobs != nullptr; }
 
     int Width() const { return m_width; }
     int Height() const { return m_height; }
@@ -129,7 +143,7 @@ public:
 
 private:
     static constexpr const char* kEngineName = "LightFeather Engine";
-    static constexpr const char* kEngineVersion = "1.8.0";
+    static constexpr const char* kEngineVersion = "1.9.0";
     static constexpr UINT_PTR kPumpTimerId = 1;
     static constexpr UINT kPumpTimerMs = 16;
 
@@ -154,6 +168,7 @@ private:
 
     Input m_input;
     Renderer m_renderer;
+    std::unique_ptr<JobSystem> m_jobs;
     LatencyContext m_latency;
     IGame* m_game = nullptr;
     LARGE_INTEGER m_freq = {};

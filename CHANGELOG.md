@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.0] - 2026-12-25
+
+### Added
+- `JobSystem` with a fixed worker pool, per-worker double-ended queues and work stealing; the submitting caller participates in execution.
+- `Submit`/`JobHandle` with captured exception propagation, `ParallelFor` range and count overloads, nested waits that help drain work, `WaitIdle`, bounded submission via `maxQueuedJobs`, and `ShutdownMode::Drain` / `CancelPending`.
+- Lazy engine-owned pool via `Engine::Jobs()` and `EngineConfig::jobs`. The pool is drained before renderer teardown and recreated for a later `Run()`.
+- Correctness/stress test and reproducible `ParallelFor` benchmark for the job system.
+
+### Changed
+- CMake package version and `Engine::Version()` updated to 1.9.0.
+
 ## [1.8.0] - 2026-12-25
 
 ### Added

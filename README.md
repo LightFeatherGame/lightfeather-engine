@@ -1,5 +1,5 @@
 # LightFeather Engine
-> **Версия 1.6.1** · [CHANGELOG](CHANGELOG.md) · [Лицензия MIT](LICENSE) · [Релизы](https://github.com/LightFeatherGame/lightfeather-engine/releases)
+> **Версия 1.9.0** · [CHANGELOG](CHANGELOG.md) · [Лицензия MIT](LICENSE) · [Релизы](https://github.com/LightFeatherGame/lightfeather-engine/releases)
 
 [![Build](https://github.com/LightFeatherGame/lightfeather-engine/actions/workflows/build.yml/badge.svg)](https://github.com/LightFeatherGame/lightfeather-engine/actions/workflows/build.yml)
 
@@ -21,7 +21,39 @@ git clone --recurse-submodules https://github.com/LightFeatherGame/lightfeather-
 
 ## Состав ядра
 - `include/lightfeather_engine.h`, `src/lightfeather_engine.cpp` — окно Win32, игровой цикл, таймер, `IGame`, `Engine::Run(IGame&)`
+- `include/lightfeather_jobs.h`, `src/lightfeather_jobs.cpp` — многопоточный планировщик задач: очереди на воркерах с краживанием работы, `ParallelFor`, `JobHandle`, вложенные ожидания без взаимной блокировки, отмена очередей и backpressure
 - `LatencyContext` / `Engine::SetLowLatency` — маркеры кадра (input → simulation → render submit → DXGI present), статистика задержки и Reflex-подобное пейсинг-ожидание swap chain перед сэмплингом ввода. `renderSubmitMs` заканчивается перед вызовом `Present`, `presentMs` измеряет сам вызов, а `renderMs` сохраняет комбинированное значение для существующих клиентов. Настоящий NVIDIA Reflex требует закрытого SDK от NVIDIA, но использует тот же DXGI-механизм (waitable swap chain + максимальная очередь кадров 1).
+
+## Планировщик задач
+
+Пул рабочих потоков создаётся лениво при первом вызове `Engine::Jobs()`, поэтому игры без параллельных задач не платят за потоки и очереди. Число воркеров и лимит одновременно принятых задач задаются в `EngineConfig::jobs` (`JobSystemConfig`). Вызывающий поток также участвует в исполнении работы.
+
+```cpp
+class UpdateSystem final : public lightfeather::IGame {
+    void Initialize(lightfeather::Engine& engine) override {
+        // 0 = автоматически: аппаратные потоки минус вызывающий, максимум 15.
+        // engineConfig.jobs.maxQueuedJobs ограничивает число задач, если нужно backpressure.
+        tasks = &engine.Jobs();
+    }
+
+    void Update(float dt, lightfeather::Input&) override {
+        tasks->ParallelFor(positions.size(), size_t{ 2048 }, [&](size_t i) {
+            positions[i] = Integrate(positions[i], dt); // каждый индекс обрабатывает один поток
+        });
+
+        lightfeather::JobHandle load = tasks->Submit([this]() { PrepareNextChunk(); });
+        // Можно продолжать другой работой, а затем дождаться результата:
+        load.Wait(); // исключение задачи будет переброшено здесь
+    }
+
+    lightfeather::JobSystem* tasks = nullptr;
+};
+```
+
+- `ParallelFor(count, grain, fn)` и `ParallelFor(begin, end, grain, fn)` делят диапазон на задачи не меньше `grain`, балансируя их по числу потоков. Вызывающий поток исполняет часть работы сам. При исключении обработка новых фрагментов прекращается, а первое исключение перебрасывается после завершения уже запущенных фрагментов.
+- `Submit(fn)` возвращает копируемый `JobHandle`. `Wait()` перебрасывает исключение задачи, `IsDone()` и `IsCancelled()` доступны без блокировки. Ожидание внутри задачи помогает исполнять очередь и поэтому не приводит к взаимной блокировке пула.
+- `Shutdown(ShutdownMode::Drain)` (и деструктор) завершает принятые задачи. `ShutdownMode::CancelPending` снимает ещё не начатые задачи и сообщает о них через `JobCancelledError` в `Wait()` или `ParallelFor()`. После остановки `Submit()` возвращает невалидный handle, а `ParallelFor()` выбрасывает `JobCancelledError`. `Engine::Run()` сам выгружает пул до освобождения ресурсов рендерера.
+- `PendingJobs()` и `WorkerCount()` подходят для телеметрии и профилировщика. Краживание работы и очереди не требуют аллокаций на исполнение задачи: узел очереди и состояние handle выделяются один раз при постановке.
 
 ## Константы по умолчанию
 - `EngineConfig::kDefaultWidth` / `kDefaultHeight` (960×720), `kDefaultWindowTitle`, `kDefaultWindowClass` — параметры окна по умолчанию; `Engine` инициализирует размер клиентской области из `EngineConfig` (единственный источник значений).

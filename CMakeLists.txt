@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(lightfeather_engine VERSION 1.8.0 LANGUAGES CXX)
+project(lightfeather_engine VERSION 1.9.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -11,6 +11,8 @@ else()
     add_compile_options(-Wall -Wextra -pedantic)
 endif()
 
+find_package(Threads REQUIRED)
+
 add_subdirectory(deps/lightfeather-math)
 add_subdirectory(deps/lightfeather-input)
 add_subdirectory(deps/lightfeather-renderer)
@@ -19,11 +21,13 @@ add_subdirectory(deps/lightfeather-ui)
 
 add_library(lightfeather_engine STATIC
     include/lightfeather_engine.h
+    include/lightfeather_jobs.h
     src/lightfeather_engine.cpp
+    src/lightfeather_jobs.cpp
 )
 
 target_include_directories(lightfeather_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(lightfeather_engine PUBLIC lightfeather_math lightfeather_input lightfeather_renderer lightfeather_data lightfeather_ui)
+target_link_libraries(lightfeather_engine PUBLIC lightfeather_math lightfeather_input lightfeather_renderer lightfeather_data lightfeather_ui Threads::Threads)
 
 option(LIGHTFEATHER_ENGINE_BUILD_TESTS "Build LightFeather Engine integration tests" OFF)
 if(LIGHTFEATHER_ENGINE_BUILD_TESTS)
@@ -31,4 +35,11 @@ if(LIGHTFEATHER_ENGINE_BUILD_TESTS)
     add_executable(lightfeather_engine_lifecycle_test tests/engine_lifecycle_test.cpp)
     target_link_libraries(lightfeather_engine_lifecycle_test PRIVATE lightfeather_engine)
     add_test(NAME lightfeather_engine_lifecycle COMMAND lightfeather_engine_lifecycle_test)
+
+    add_executable(lightfeather_job_system_test tests/job_system_test.cpp)
+    target_link_libraries(lightfeather_job_system_test PRIVATE lightfeather_engine)
+    add_test(NAME lightfeather_job_system COMMAND lightfeather_job_system_test)
+
+    add_executable(lightfeather_job_system_bench tests/job_system_bench.cpp)
+    target_link_libraries(lightfeather_job_system_bench PRIVATE lightfeather_engine)
 endif()

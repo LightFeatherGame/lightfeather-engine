@@ -50,6 +50,15 @@ Engine::Engine() : m_width(m_config.width), m_height(m_config.height) {}
 Engine::Engine(const EngineConfig& config)
     : m_config(config), m_width(config.width), m_height(config.height) {}
 
+Engine::~Engine() {
+    m_jobs.reset();
+}
+
+JobSystem& Engine::Jobs() {
+    if (!m_jobs) m_jobs = std::make_unique<JobSystem>(m_config.jobs);
+    return *m_jobs;
+}
+
 bool Engine::CreateWindowAndDevice() {
     WNDCLASSEXW wc = {};
     wc.cbSize = sizeof(wc);
@@ -380,6 +389,7 @@ int Engine::Run(IGame& game) {
 
     if (!CreateWindowAndDevice()) {
         ShutdownWindowAndDevice();
+        m_jobs.reset();
         g_activeEngine = nullptr;
         m_game = nullptr;
         return kRunFailure;
@@ -400,6 +410,8 @@ int Engine::Run(IGame& game) {
     if (m_hwnd) KillTimer(m_hwnd, kPumpTimerId);
     m_input.EnableRelativeMouse(m_hwnd, false);
     m_input.StopAllVibration();
+    // Drain jobs while game and renderer resources are still alive.
+    m_jobs.reset();
     ShutdownWindowAndDevice();
     g_activeEngine = nullptr;
     m_game = nullptr;
