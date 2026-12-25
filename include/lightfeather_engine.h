@@ -136,6 +136,7 @@ private:
     bool CreateWindowAndDevice();
     void ShutdownWindowAndDevice();
     void TickFrame();
+    void ApplyPendingResize();
     static void OnPresentBegin(void* context);
     static void OnPresentEnd(void* context);
 
@@ -145,6 +146,8 @@ private:
     // Current client size; initialized from m_config by the constructors (single source of truth).
     int m_width = 0;
     int m_height = 0;
+    int m_pendingWidth = 0;
+    int m_pendingHeight = 0;
     bool m_running = true;
     bool m_inModalLoop = false;
     bool m_inTick = false;
