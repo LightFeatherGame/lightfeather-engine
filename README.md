@@ -1,5 +1,5 @@
 # LightFeather Engine
-> **Версия 1.4.0** · [CHANGELOG](CHANGELOG.md) · [Лицензия MIT](LICENSE) · [Релизы](https://github.com/LightFeatherGame/lightfeather-engine/releases)
+> **Версия 1.5.0** · [CHANGELOG](CHANGELOG.md) · [Лицензия MIT](LICENSE) · [Релизы](https://github.com/LightFeatherGame/lightfeather-engine/releases)
 
 [![Build](https://github.com/LightFeatherGame/lightfeather-engine/actions/workflows/build.yml/badge.svg)](https://github.com/LightFeatherGame/lightfeather-engine/actions/workflows/build.yml)
 
@@ -34,3 +34,9 @@ cmake --build build
 ```
 
 Использование см. в репозитории игры [LightFeatherGame/hunters-and-ducks](https://github.com/LightFeatherGame/hunters-and-ducks).
+
+## 2D и 3D независимость
+Рендер (в `deps/lightfeather-renderer`) поддерживает 2D- и 3D-игры независимо:
+- 2D-игра использует только `BeginFrame` / `DrawRect` / `DrawTextured*` / `EndFrame`. 3D-ресурсы (шейдеры 3D, depth/stencil view, offscreen/post targets, shadow) создаются лениво при первом вызове `Begin3D`, поэтому неудачная/отсутствующая инициализация 3D не мешает 2D-игре.
+- 3D-игра обязан вызвать `Begin3D` / `DrawMesh` / `End3D` (и `BeginShadowPass`/`EndShadowPass` для теней); 2D-доступ после `End3D` восстанавливается автоматически.
+- Post-процессинг включается через `SetPostProcess` и создаётся лениво при первом 3D-кадре, если включён.
