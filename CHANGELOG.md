@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.0] - 2026-12-25
+
+### Added
+- Up to four configurable point lights per 3D pass, with range attenuation, diffuse lighting and material specular highlights.
+
+### Changed
+- Updated lightfeather-renderer to 1.9.0.
+
 ## [1.7.0] - 2026-12-25
 
 ### Added

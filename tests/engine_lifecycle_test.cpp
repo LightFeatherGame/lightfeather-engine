@@ -17,6 +17,12 @@ public:
         if (mesh == lightfeather::Renderer::InvalidMesh) return;
 
         lightfeather::Render3DParams scene;
+        scene.pointLightCount = 1;
+        scene.pointLights[0].position = lightfeather::Vec3{ 0.0f, 1.0f, -2.0f };
+        scene.pointLights[0].color = lightfeather::Color{ 0.3f, 0.6f, 1.0f, 1.0f };
+        scene.pointLights[0].intensity = 2.0f;
+        scene.pointLights[0].range = 8.0f;
+        const uint32_t drawsBefore = renderer.Stats().meshDraws;
         renderer.Begin3D(scene);
         lightfeather::MaterialParams reflectiveMaterial;
         reflectiveMaterial.reflectivity = 0.75f;
@@ -24,7 +30,7 @@ public:
         renderer.DrawMesh(mesh, lightfeather::Mat4{},
                           lightfeather::Color{ 1.0f, 1.0f, 1.0f, 1.0f }, reflectiveMaterial);
         renderer.End3D();
-        m_graphicsInitialized = renderer.Stats().meshDraws > 0;
+        m_graphicsInitialized = renderer.Stats().meshDraws > drawsBefore;
     }
 
     void OnResize(int, int) override {}
