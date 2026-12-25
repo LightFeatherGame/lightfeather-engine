@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2026-12-25
+
+### Fixed
+- Latency telemetry now measures rendering up to DXGI `Present` separately from the `Present` call. The legacy `renderMs` remains the combined duration.
+
+### Changed
+- Updated lightfeather-renderer to 1.7.0 for presentation timing callbacks.
+
 ## [1.5.0] - 2026-12-25
 
 ### Changed

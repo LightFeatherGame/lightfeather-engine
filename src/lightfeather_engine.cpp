@@ -250,18 +250,15 @@ void LatencyContext::EndFrame() {
     LatencyStats s;
     s.frameId = m_frameId;
     s.frameMs = (float)(now - m_frameStart);
-    s.waitMs = span(LatencyMarker::InputSample, LatencyMarker::InputSample); // placeholder, fixed below
-    // wait = frame start -> input sample
-    {
-        const double inputSample = m_markerTime[(int)LatencyMarker::InputSample];
-        s.waitMs = (inputSample > kMarkerUnsetMs && inputSample >= m_frameStart)
-            ? (float)(inputSample - m_frameStart) : 0.0f;
-    }
+    // wait = frame start -> input sample.
+    const double inputSample = m_markerTime[(int)LatencyMarker::InputSample];
+    s.waitMs = (inputSample > kMarkerUnsetMs && inputSample >= m_frameStart)
+        ? (float)(inputSample - m_frameStart) : 0.0f;
     s.inputPumpMs = span(LatencyMarker::InputSample, LatencyMarker::SimulationStart);
     s.simulationMs = span(LatencyMarker::SimulationStart, LatencyMarker::SimulationEnd);
     s.renderSubmitMs = span(LatencyMarker::RenderSubmitStart, LatencyMarker::RenderSubmitEnd);
     s.presentMs = span(LatencyMarker::PresentStart, LatencyMarker::PresentEnd);
-    s.renderMs = s.renderSubmitMs; // legacy alias
+    s.renderMs = s.renderSubmitMs + s.presentMs; // legacy combined render/present time
     s.inputToPresentMs = span(LatencyMarker::InputSample, LatencyMarker::PresentEnd);
 
     const float alpha = kAverageSmoothingAlpha;
@@ -278,6 +275,17 @@ void LatencyContext::EndFrame() {
 void Engine::SetLowLatency(bool enabled) {
     m_latency.SetLowLatency(enabled);
     m_renderer.SetMaximumFrameLatency(enabled ? kLowLatencyFrameLatency : kDefaultFrameLatency);
+}
+
+void Engine::OnPresentBegin(void* context) {
+    auto* engine = static_cast<Engine*>(context);
+    engine->m_latency.SetMarker(LatencyMarker::RenderSubmitEnd);
+    engine->m_latency.SetMarker(LatencyMarker::PresentStart);
+}
+
+void Engine::OnPresentEnd(void* context) {
+    auto* engine = static_cast<Engine*>(context);
+    engine->m_latency.SetMarker(LatencyMarker::PresentEnd);
 }
 
 void Engine::TickFrame() {
@@ -332,10 +340,7 @@ void Engine::TickFrame() {
     }
 
     m_latency.SetMarker(LatencyMarker::RenderSubmitStart);
-    m_latency.SetMarker(LatencyMarker::PresentStart);
     m_game->Render(m_renderer);
-    m_latency.SetMarker(LatencyMarker::PresentEnd);
-    m_latency.SetMarker(LatencyMarker::RenderSubmitEnd);
     m_latency.EndFrame();
     m_inTick = false;
 }
@@ -350,6 +355,8 @@ int Engine::Run(IGame& game) {
         return kRunFailure;
     }
 
+    m_renderer.SetPresentCallbacks(&Engine::OnPresentBegin, &Engine::OnPresentEnd, this);
+
     game.Initialize(*this);
 
     QueryPerformanceFrequency(&m_freq);
@@ -363,6 +370,7 @@ int Engine::Run(IGame& game) {
     KillTimer(m_hwnd, kPumpTimerId);
     m_input.EnableRelativeMouse(m_hwnd, false);
     m_input.StopAllVibration();
+    m_renderer.SetPresentCallbacks(nullptr, nullptr, nullptr);
     m_renderer.Shutdown();
     g_activeEngine = nullptr;
     m_game = nullptr;

@@ -62,8 +62,8 @@ struct LatencyStats {
     float waitMs = 0.0f;           // frame start -> input sample (swap chain / pacing wait)
     float inputPumpMs = 0.0f;      // input sample -> simulation start (message pump + input)
     float simulationMs = 0.0f;     // game update
-    float renderSubmitMs = 0.0f;   // render + command submission
-    float presentMs = 0.0f;        // present (may include vsync wait)
+    float renderSubmitMs = 0.0f;   // game rendering and command submission before DXGI Present
+    float presentMs = 0.0f;        // DXGI Present call (may include vsync wait)
     float renderMs = 0.0f;         // legacy: render submit + present
     float inputToPresentMs = 0.0f; // sampled input -> frame presented
     float averageFrameMs = 0.0f;
@@ -129,12 +129,14 @@ public:
 
 private:
     static constexpr const char* kEngineName = "LightFeather Engine";
-    static constexpr const char* kEngineVersion = "1.4.0";
+    static constexpr const char* kEngineVersion = "1.6.0";
     static constexpr UINT_PTR kPumpTimerId = 1;
     static constexpr UINT kPumpTimerMs = 16;
 
     bool CreateWindowAndDevice();
     void TickFrame();
+    static void OnPresentBegin(void* context);
+    static void OnPresentEnd(void* context);
 
     EngineConfig m_config;
     HWND m_hwnd = nullptr;
