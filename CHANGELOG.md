@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.0] - 2026-12-25
+
+### Added
+- `LinearArena`: a monotonic, O(1) allocator using a reserved `VirtualAlloc` range with on-demand page commits, arbitrary power-of-two alignment, typed array allocation, validated rollback markers, reset generations, scoped markers, caller-owned buffers and allocation statistics.
+- `Engine::FrameArena()` and `EngineConfig::frameArenaReserveBytes` / `frameArenaInitialCommitBytes`: a per-frame scratch arena lazily committed from a 64 MiB reservation and rewound at the start of every engine tick.
+- Arena correctness tests for alignment, capacity, commit growth, decommit, markers and external storage, plus a reproducible allocation benchmark.
+
+### Changed
+- CMake package version and `Engine::Version()` updated to 1.10.0.
+
 ## [1.9.0] - 2026-12-25
 
 ### Added

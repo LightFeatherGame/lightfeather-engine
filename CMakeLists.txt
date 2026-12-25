@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(lightfeather_engine VERSION 1.9.0 LANGUAGES CXX)
+project(lightfeather_engine VERSION 1.10.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -22,8 +22,10 @@ add_subdirectory(deps/lightfeather-ui)
 add_library(lightfeather_engine STATIC
     include/lightfeather_engine.h
     include/lightfeather_jobs.h
+    include/lightfeather_memory.h
     src/lightfeather_engine.cpp
     src/lightfeather_jobs.cpp
+    src/lightfeather_memory.cpp
 )
 
 target_include_directories(lightfeather_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -42,4 +44,11 @@ if(LIGHTFEATHER_ENGINE_BUILD_TESTS)
 
     add_executable(lightfeather_job_system_bench tests/job_system_bench.cpp)
     target_link_libraries(lightfeather_job_system_bench PRIVATE lightfeather_engine)
+
+    add_executable(lightfeather_memory_arena_test tests/memory_arena_test.cpp)
+    target_link_libraries(lightfeather_memory_arena_test PRIVATE lightfeather_engine)
+    add_test(NAME lightfeather_memory_arena COMMAND lightfeather_memory_arena_test)
+
+    add_executable(lightfeather_memory_arena_bench tests/memory_arena_bench.cpp)
+    target_link_libraries(lightfeather_memory_arena_bench PRIVATE lightfeather_engine)
 endif()

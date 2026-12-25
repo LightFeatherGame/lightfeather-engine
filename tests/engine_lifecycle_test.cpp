@@ -6,6 +6,8 @@ namespace {
 class QuitImmediately final : public lightfeather::IGame {
 public:
     void Initialize(lightfeather::Engine& engine) override {
+        m_engine = &engine;
+        m_arenaValid = engine.FrameArena().IsValid();
         m_window = engine.Window();
         auto& jobs = engine.Jobs();
         std::atomic<uint64_t> sum{ 0 };
@@ -44,18 +46,31 @@ public:
     }
 
     void OnResize(int, int) override {}
-    void Update(float, lightfeather::Input&) override {}
+    void Update(float, lightfeather::Input&) override {
+        if (!m_engine) return;
+        auto& arena = m_engine->FrameArena();
+        auto* value = arena.AllocateArray<uint64_t>();
+        if (value) {
+            *value = 0x4C49474854464541ull;
+            m_frameArenaWorked = m_arenaValid && *value == 0x4C49474854464541ull &&
+                                 arena.AllocationCount() == 1 && arena.Used() >= sizeof(uint64_t);
+        }
+    }
     void Render(lightfeather::Renderer&) override {}
     bool WantsQuit() const override { return true; }
 
     HWND Window() const { return m_window; }
     bool GraphicsInitialized() const { return m_graphicsInitialized; }
     bool JobsWorked() const { return m_jobsWorked; }
+    bool FrameArenaWorked() const { return m_frameArenaWorked; }
 
 private:
+    lightfeather::Engine* m_engine = nullptr;
     HWND m_window = nullptr;
     bool m_graphicsInitialized = false;
     bool m_jobsWorked = false;
+    bool m_arenaValid = false;
+    bool m_frameArenaWorked = false;
 };
 
 } // namespace
@@ -73,6 +88,9 @@ int main() {
         if (engine.Window() != nullptr) return 3;
         if (!game.GraphicsInitialized()) return 4;
         if (!game.JobsWorked() || engine.HasJobSystem()) return 5;
+        if (!game.FrameArenaWorked() || !engine.FrameArena().IsValid() ||
+            engine.FrameArena().AllocationCount() != 1 ||
+            engine.FrameArena().Used() < sizeof(uint64_t)) return 6;
     }
 
     return 0;

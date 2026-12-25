@@ -1,6 +1,7 @@
 #pragma once
 #include "lightfeather_input.h"
 #include "lightfeather_jobs.h"
+#include "lightfeather_memory.h"
 #include "lightfeather_renderer.h"
 #include <windows.h>
 #include <cstdint>
@@ -30,6 +31,9 @@ struct EngineConfig {
     static constexpr const wchar_t* kDefaultWindowClass = L"LightFeatherEngineWindow";
     static constexpr int kDefaultWidth = 960;  // client area width in pixels
     static constexpr int kDefaultHeight = 720; // client area height in pixels
+    // Per-frame scratch arena: reserves address space, commits pages on demand.
+    static constexpr size_t kDefaultFrameArenaReserveBytes = 64u * 1024u * 1024u;
+    static constexpr size_t kDefaultFrameArenaInitialCommitBytes = 64u * 1024u;
 
     std::wstring windowTitle = kDefaultWindowTitle;
     std::wstring windowClass = kDefaultWindowClass;
@@ -39,6 +43,8 @@ struct EngineConfig {
     // Worker pool is created lazily by Engine::Jobs(), so games that do not
     // use jobs pay no thread or memory cost.
     JobSystemConfig jobs;
+    size_t frameArenaReserveBytes = kDefaultFrameArenaReserveBytes;
+    size_t frameArenaInitialCommitBytes = kDefaultFrameArenaInitialCommitBytes;
 };
 
 // ------------------------------------------------------------
@@ -116,6 +122,13 @@ public:
     JobSystem& Jobs();
     bool HasJobSystem() const { return m_jobs != nullptr; }
 
+    // Main-thread scratch memory, rewound automatically at the start of every
+    // engine frame. Pointers allocated during Update stay valid through Render
+    // and are invalidated before the next Update. Allocate here in Update() or
+    // Render(), never during Initialize() for per-frame data.
+    LinearArena& FrameArena() { return m_frameArena; }
+    const LinearArena& FrameArena() const { return m_frameArena; }
+
     int Width() const { return m_width; }
     int Height() const { return m_height; }
     HWND Window() const { return m_hwnd; }
@@ -143,7 +156,7 @@ public:
 
 private:
     static constexpr const char* kEngineName = "LightFeather Engine";
-    static constexpr const char* kEngineVersion = "1.9.0";
+    static constexpr const char* kEngineVersion = "1.10.0";
     static constexpr UINT_PTR kPumpTimerId = 1;
     static constexpr UINT kPumpTimerMs = 16;
 
@@ -155,6 +168,7 @@ private:
     static void OnPresentEnd(void* context);
 
     EngineConfig m_config;
+    LinearArena m_frameArena;
     HWND m_hwnd = nullptr;
     bool m_windowClassRegistered = false;
     // Current client size; initialized from m_config by the constructors (single source of truth).

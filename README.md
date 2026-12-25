@@ -1,5 +1,5 @@
 # LightFeather Engine
-> **Версия 1.9.0** · [CHANGELOG](CHANGELOG.md) · [Лицензия MIT](LICENSE) · [Релизы](https://github.com/LightFeatherGame/lightfeather-engine/releases)
+> **Версия 1.10.0** · [CHANGELOG](CHANGELOG.md) · [Лицензия MIT](LICENSE) · [Релизы](https://github.com/LightFeatherGame/lightfeather-engine/releases)
 
 [![Build](https://github.com/LightFeatherGame/lightfeather-engine/actions/workflows/build.yml/badge.svg)](https://github.com/LightFeatherGame/lightfeather-engine/actions/workflows/build.yml)
 
@@ -22,6 +22,7 @@ git clone --recurse-submodules https://github.com/LightFeatherGame/lightfeather-
 ## Состав ядра
 - `include/lightfeather_engine.h`, `src/lightfeather_engine.cpp` — окно Win32, игровой цикл, таймер, `IGame`, `Engine::Run(IGame&)`
 - `include/lightfeather_jobs.h`, `src/lightfeather_jobs.cpp` — многопоточный планировщик задач: очереди на воркерах с краживанием работы, `ParallelFor`, `JobHandle`, вложенные ожидания без взаимной блокировки, отмена очередей и backpressure
+- `include/lightfeather_memory.h`, `src/lightfeather_memory.cpp` — низкоуровневая `LinearArena` на зарезервированном диапазоне `VirtualAlloc`, коммит страниц по требованию, маркеры отката и статистика без блокировок
 - `LatencyContext` / `Engine::SetLowLatency` — маркеры кадра (input → simulation → render submit → DXGI present), статистика задержки и Reflex-подобное пейсинг-ожидание swap chain перед сэмплингом ввода. `renderSubmitMs` заканчивается перед вызовом `Present`, `presentMs` измеряет сам вызов, а `renderMs` сохраняет комбинированное значение для существующих клиентов. Настоящий NVIDIA Reflex требует закрытого SDK от NVIDIA, но использует тот же DXGI-механизм (waitable swap chain + максимальная очередь кадров 1).
 
 ## Планировщик задач
@@ -54,6 +55,42 @@ class UpdateSystem final : public lightfeather::IGame {
 - `Submit(fn)` возвращает копируемый `JobHandle`. `Wait()` перебрасывает исключение задачи, `IsDone()` и `IsCancelled()` доступны без блокировки. Ожидание внутри задачи помогает исполнять очередь и поэтому не приводит к взаимной блокировке пула.
 - `Shutdown(ShutdownMode::Drain)` (и деструктор) завершает принятые задачи. `ShutdownMode::CancelPending` снимает ещё не начатые задачи и сообщает о них через `JobCancelledError` в `Wait()` или `ParallelFor()`. После остановки `Submit()` возвращает невалидный handle, а `ParallelFor()` выбрасывает `JobCancelledError`. `Engine::Run()` сам выгружает пул до освобождения ресурсов рендерера.
 - `PendingJobs()` и `WorkerCount()` подходят для телеметрии и профилировщика. Краживание работы и очереди не требуют аллокаций на исполнение задачи: узел очереди и состояние handle выделяются один раз при постановке.
+
+## Память и арена кадра
+
+`LinearArena` — однопоточный арена-аллокатор для временных данных. Он резервирует непрерывный диапазон виртуальной памяти, а физические страницы коммитит только по мере роста. Выделение сводится к выравниванию смещения и проверке границ, поэтому не использует блокировки и не бросает исключения. Указатели не перемещаются до `Rewind()` или `Reset()`.
+
+```cpp
+class ScratchExample final : public lightfeather::IGame {
+    void Initialize(lightfeather::Engine& engine) override { arena = &engine.FrameArena(); }
+
+    void Update(float, lightfeather::Input&) override {
+        // Арена уже очищена движком в начале этого кадра.
+        auto* vertices = arena->AllocateArray<lightfeather::Vertex3D>(1024);
+        if (vertices) {
+            BuildTemporaryGeometry(vertices, 1024); // живёт до конца Render()
+        }
+
+        lightfeather::ScopedArenaMarker scratch(*arena);
+        auto* path = arena->AllocateArray<lightfeather::Vec3>(256);
+        if (path) FindPath(path, 256); // откатится при выходе из блока
+    }
+
+    void Render(lightfeather::Renderer&) override {
+        // Указатели из Update всё ещё действительны.
+    }
+
+    lightfeather::LinearArena* arena = nullptr;
+};
+```
+
+- `Engine::FrameArena()` автоматически вызывает `Reset()` перед `Update()` каждого тика. Память, выделенная в `Update()`, остаётся валидной в `Render()` этого кадра и становится невалидной до следующего `Update()`.
+- `EngineConfig::frameArenaReserveBytes` (по умолчанию 64 МиБ) задаёт резерв адресного пространства, `frameArenaInitialCommitBytes` (64 КиБ) — стартовый коммит. При исчерпании арена возвращает `nullptr` без исключений. Размеры меняются и для отдельной арены в конструкторе `LinearArena`.
+- `Allocate(bytes, alignment)` поддерживает выравнивание до любой степени двойки. `AllocateArray<T>(count)` одновременно проверяет переполнение размера. Нулевой размер, некорректное выравнивание и нехватка места возвращают `nullptr`, сохраняя текущее состояние арены.
+- `Mark()` и `Rewind(marker)` реализуют вложенные временные области. Маркер содержит адрес основания и поколение, поэтому недействительный или устаревший после `Reset()` маркер отклоняется. `ScopedArenaMarker` откатывает состояние автоматически. `Reset(true)` деактивирует страницы и возвращает физическую память ОС.
+- `Capacity()`, `Committed()`, `Used()`, `Remaining()`, `PeakUsed()`, `AllocationCount()` и `FailedAllocationCount()` доступны для профилировщика и бюджетов без дополнительных накладных расходов.
+- `LinearArena` не потокобезопасна: один экземпляр должен использоваться одним потоком. Для параллельных временных буферов создайте отдельную арену на задачу или воркер. Конструктор `LinearArena(void* buffer, size_t size)` позволяет работать поверх уже выделенного буфера.
+- `Reset()` и `Rewind()` не вызывают деструкторы. Для нетривиальных объектов уничтожьте их явно до отката либо используйте обычные контейнеры.
 
 ## Константы по умолчанию
 - `EngineConfig::kDefaultWidth` / `kDefaultHeight` (960×720), `kDefaultWindowTitle`, `kDefaultWindowClass` — параметры окна по умолчанию; `Engine` инициализирует размер клиентской области из `EngineConfig` (единственный источник значений).

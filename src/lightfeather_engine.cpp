@@ -45,10 +45,14 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 }
 
 // Both constructors take the initial client size from EngineConfig.
-Engine::Engine() : m_width(m_config.width), m_height(m_config.height) {}
+Engine::Engine()
+    : m_frameArena(m_config.frameArenaReserveBytes, m_config.frameArenaInitialCommitBytes),
+      m_width(m_config.width), m_height(m_config.height) {}
 
 Engine::Engine(const EngineConfig& config)
-    : m_config(config), m_width(config.width), m_height(config.height) {}
+    : m_config(config),
+      m_frameArena(config.frameArenaReserveBytes, config.frameArenaInitialCommitBytes),
+      m_width(config.width), m_height(config.height) {}
 
 Engine::~Engine() {
     m_jobs.reset();
@@ -328,6 +332,7 @@ void Engine::TickFrame() {
     if (!m_running || !m_game || m_inTick) return;
     m_inTick = true;
 
+    m_frameArena.Reset();
     m_latency.BeginFrame();
     // Always pace on the waitable swap chain when available. This prevents the
     // CPU from queueing ahead and reduces Present jitter/stutter in windowed mode.
