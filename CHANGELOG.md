@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.11.0] - 2026-12-25
+
+### Added
+- Real DirectX 11 integration test covering 2D batch pixel output, full-batch rollover, growth/reuse, clipping, texture switches, resize and device re-creation.
+
+### Changed
+- Updated `lightfeather-renderer` to 1.10.0 with reusable 2D vertex batches, one-call capacity growth, stable mid-frame resize state and shutdown cleanup.
+- `Renderer::Stats()` now exposes `capacityGrowths` and `batchOverflows` for profiler telemetry.
+
 ## [1.10.0] - 2026-12-25
 
 ### Added

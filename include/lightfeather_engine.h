@@ -156,7 +156,7 @@ public:
 
 private:
     static constexpr const char* kEngineName = "LightFeather Engine";
-    static constexpr const char* kEngineVersion = "1.10.0";
+    static constexpr const char* kEngineVersion = "1.11.0";
     static constexpr UINT_PTR kPumpTimerId = 1;
     static constexpr UINT kPumpTimerMs = 16;
 

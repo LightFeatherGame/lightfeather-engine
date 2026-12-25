@@ -1,5 +1,5 @@
 # LightFeather Engine
-> **Версия 1.10.0** · [CHANGELOG](CHANGELOG.md) · [Лицензия MIT](LICENSE) · [Релизы](https://github.com/LightFeatherGame/lightfeather-engine/releases)
+> **Версия 1.11.0** · [CHANGELOG](CHANGELOG.md) · [Лицензия MIT](LICENSE) · [Релизы](https://github.com/LightFeatherGame/lightfeather-engine/releases)
 
 [![Build](https://github.com/LightFeatherGame/lightfeather-engine/actions/workflows/build.yml/badge.svg)](https://github.com/LightFeatherGame/lightfeather-engine/actions/workflows/build.yml)
 
@@ -10,7 +10,7 @@
 
 - `deps/lightfeather-math` → [LightFeatherGame/lightfeather-math](https://github.com/LightFeatherGame/lightfeather-math) — `Vec2`, `Rect`, коллизии, рандом
 - `deps/lightfeather-input` → [LightFeatherGame/lightfeather-input](https://github.com/LightFeatherGame/lightfeather-input) — клавиатура/мышь, action bindings, контексты/chords, настройки чувствительности, относительная мышь, текст, очередь событий, XInput геймпад
-- `deps/lightfeather-renderer` → [LightFeatherGame/lightfeather-renderer](https://github.com/LightFeatherGame/lightfeather-renderer) — DirectX 11 рендер: 2D-батчинг, индексированные 3D-меши и постобработка
+- `deps/lightfeather-renderer` → [LightFeatherGame/lightfeather-renderer](https://github.com/LightFeatherGame/lightfeather-renderer) — DirectX 11 рендер: переиспользуемый 2D-батчер с ростом буфера для больших вызовов, индексированные 3D-меши и постобработка
 - `deps/lightfeather-data` → [LightFeatherGame/lightfeather-data](https://github.com/LightFeatherGame/lightfeather-data) — типизированное хранилище конфигов/сохранений (arena + CRC32C, бинарный и текстовый форматы)
 - `deps/lightfeather-ui` → [LightFeatherGame/lightfeather-ui](https://github.com/LightFeatherGame/lightfeather-ui) — immediate-mode UI (виджеты, навигация, собственный векторный шрифт с AA, Canvas-абстракция)
 
@@ -91,6 +91,9 @@ class ScratchExample final : public lightfeather::IGame {
 - `Capacity()`, `Committed()`, `Used()`, `Remaining()`, `PeakUsed()`, `AllocationCount()` и `FailedAllocationCount()` доступны для профилировщика и бюджетов без дополнительных накладных расходов.
 - `LinearArena` не потокобезопасна: один экземпляр должен использоваться одним потоком. Для параллельных временных буферов создайте отдельную арену на задачу или воркер. Конструктор `LinearArena(void* buffer, size_t size)` позволяет работать поверх уже выделенного буфера.
 - `Reset()` и `Rewind()` не вызывают деструкторы. Для нетривиальных объектов уничтожьте их явно до отката либо используйте обычные контейнеры.
+
+## Проверка рендерера
+`-DLIGHTFEATHER_ENGINE_BUILD_TESTS=ON` включает `lightfeather_renderer_batch_test`: он создаёт реальное DX11-устройство, читает пиксели back buffer и проверяет полный батч, переполнение без реаллокации, рост под одиночный большой `DrawTexturedRects`, scissor, смену текстур, resize и повторную инициализацию. Счётчики `RenderStats::capacityGrowths` и `batchOverflows` доступны в HUD профилировщика.
 
 ## Константы по умолчанию
 - `EngineConfig::kDefaultWidth` / `kDefaultHeight` (960×720), `kDefaultWindowTitle`, `kDefaultWindowClass` — параметры окна по умолчанию; `Engine` инициализирует размер клиентской области из `EngineConfig` (единственный источник значений).

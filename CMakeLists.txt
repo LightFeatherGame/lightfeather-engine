@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(lightfeather_engine VERSION 1.10.0 LANGUAGES CXX)
+project(lightfeather_engine VERSION 1.11.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -51,4 +51,10 @@ if(LIGHTFEATHER_ENGINE_BUILD_TESTS)
 
     add_executable(lightfeather_memory_arena_bench tests/memory_arena_bench.cpp)
     target_link_libraries(lightfeather_memory_arena_bench PRIVATE lightfeather_engine)
+
+    add_executable(lightfeather_renderer_batch_test tests/renderer_batch_test.cpp)
+    target_link_libraries(lightfeather_renderer_batch_test PRIVATE lightfeather_engine)
+    target_compile_definitions(lightfeather_renderer PRIVATE LIGHTFEATHER_RENDERER_TESTING)
+    target_compile_definitions(lightfeather_renderer_batch_test PRIVATE LIGHTFEATHER_RENDERER_TESTING)
+    add_test(NAME lightfeather_renderer_batch COMMAND lightfeather_renderer_batch_test)
 endif()
