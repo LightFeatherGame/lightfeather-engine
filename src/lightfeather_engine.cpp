@@ -29,8 +29,10 @@ constexpr float kMinDeltaSeconds = 0.0f;
 constexpr float kDefaultMaxDeltaSeconds = 0.1f;
 constexpr float kMinMaxDeltaSeconds = 0.001f;
 constexpr float kMinFixedTimeStepSeconds = 0.0001f;
+constexpr double kFixedStepEpsilon = 1e-9;
 constexpr int kMaxFixedStepsPerFrame = 8;
 constexpr float kFpsUpdateInterval = 0.25f;
+constexpr DWORD kPausedSleepMs = 16;
 
 // Process/loop exit codes.
 constexpr int kRunFailure = -1;
@@ -430,6 +432,15 @@ void Engine::ApplyPendingResize() {
     if (m_game) m_game->OnResize(m_width, m_height);
 }
 
+void Engine::ShutdownSubsystems() {
+    // Drain assets first: it may own audio sounds and needs live workers/renderer.
+    if (m_assets) m_assets->Shutdown();
+    m_assets.reset();
+    if (m_audio) m_audio->Shutdown();
+    m_audio.reset();
+    m_jobs.reset();
+}
+
 void Engine::TickFrame() {
     if (!m_running || !m_game || m_inTick) return;
     m_inTick = true;
@@ -477,7 +488,7 @@ void Engine::TickFrame() {
         m_deltaTime = 0.0f;
         m_fixedAccumulator = 0.0;
         // Avoid busy-looping while hidden/unfocused.
-        Sleep(16);
+        Sleep(kPausedSleepMs);
         m_latency.EndFrame();
         m_inTick = false;
         return;
@@ -508,7 +519,7 @@ void Engine::TickFrame() {
         const float step = fixedStep < kMinFixedTimeStepSeconds ? kMinFixedTimeStepSeconds : fixedStep;
         m_fixedAccumulator += (double)scaledDt;
         int steps = 0;
-        while (m_fixedAccumulator + 1e-9 >= (double)step && steps < kMaxFixedStepsPerFrame && m_running && m_game) {
+        while (m_fixedAccumulator + kFixedStepEpsilon >= (double)step && steps < kMaxFixedStepsPerFrame && m_running && m_game) {
             m_deltaTime = step;
             m_totalTime += (double)step;
             m_game->Update(step, m_input);
