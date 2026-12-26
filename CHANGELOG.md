@@ -1,8 +1,22 @@
-# Changelog
+﻿# Changelog
 
 All notable changes to this project are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.15.0] - 2026-12-26
+
+### Added
+- Engine time controls: `SetTimeScale()` / `TimeScale()` (scaled `DeltaTime()`, unscaled real frame time preserved) and `EngineConfig::timeScale`.
+- Fixed timestep mode: `EngineConfig::fixedTimeStep` and `SetFixedTimeStep()` / `FixedTimeStep()`; when enabled, `Update()` runs with a fixed step and accumulator (capped to avoid spiral-of-death).
+- Borderless fullscreen controls: `SetFullscreen()`, `IsFullscreen()`, `ToggleFullscreen()`; fullscreen requested before `Run()` is applied after window creation.
+- Non-lazy subsystem accessors: `TryGetAudio()`, `TryGetJobSystem()`, `TryGetAssets()` (return `nullptr` when not created).
+- `JobSystem::IsIdle()` convenience.
+- New header-only library `deps/lightfeather-pathfinding` (v1.1.0): grid A*/JPS, Dijkstra distance field + flow-field step, grid LOS/path simplification, Manhattan/Euclidean/Octile heuristics, generic graph A*.
+
+### Changed
+- Engine version/CMake updated to 1.15.0.
+- `RequestResize()` is ignored while borderless fullscreen is active (window follows monitor size).
 
 ## [1.14.5] - 2026-12-26
 

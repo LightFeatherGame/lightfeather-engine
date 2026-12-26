@@ -1,5 +1,5 @@
-# LightFeather Engine
-> **Версия 1.14.5** · [CHANGELOG](CHANGELOG.md) · [Лицензия MIT](LICENSE) · [Релизы](https://github.com/LightFeatherGame/lightfeather-engine/releases)
+﻿# LightFeather Engine
+> **Версия 1.15.0** · [CHANGELOG](CHANGELOG.md) · [Лицензия MIT](LICENSE) · [Релизы](https://github.com/LightFeatherGame/lightfeather-engine/releases)
 
 [![Build](https://github.com/LightFeatherGame/lightfeather-engine/actions/workflows/build.yml/badge.svg)](https://github.com/LightFeatherGame/lightfeather-engine/actions/workflows/build.yml)
 
@@ -13,6 +13,7 @@
 - `deps/lightfeather-renderer` → [LightFeatherGame/lightfeather-renderer](https://github.com/LightFeatherGame/lightfeather-renderer) — DirectX 11 рендер: переиспользуемый 2D-батчер с ростом буфера для больших вызовов, индексированные 3D-меши и постобработка
 - `deps/lightfeather-data` → [LightFeatherGame/lightfeather-data](https://github.com/LightFeatherGame/lightfeather-data) — типизированное хранилище конфигов/сохранений (arena + CRC32C, бинарный и текстовый форматы)
 - `deps/lightfeather-ui` → [LightFeatherGame/lightfeather-ui](https://github.com/LightFeatherGame/lightfeather-ui) — immediate-mode UI (виджеты, навигация, собственный векторный шрифт с AA, Canvas-абстракция)
+- `deps/lightfeather-pathfinding` — header-only pathfinding: grid A*/JPS (4/8 направлений, corner-cutting, стоимости), Dijkstra-map/flow-field, LOS string-pulling, эвристики Manhattan/Euclidean/Octile, generic A* для произвольных графов
 
 Клонирование со submodule'ами:
 ```powershell
@@ -191,7 +192,13 @@ class SoundExample final : public lightfeather::IGame {
 
 ## Константы по умолчанию
 - `EngineConfig::kDefaultWidth` / `kDefaultHeight` (960×720), `kDefaultWindowTitle`, `kDefaultWindowClass` — параметры окна по умолчанию; `Engine` инициализирует размер клиентской области из `EngineConfig` (единственный источник значений).
+- `EngineConfig::timeScale` (1.0) масштабирует `DeltaTime()`; `UnscaledDeltaTime()` остаётся реальным временем кадра. `EngineConfig::fixedTimeStep` (0 = переменный шаг) включает фиксированный шаг симуляции с аккумулятором (до 8 шагов за кадр, защита от spiral-of-death).
 - В `src/lightfeather_engine.cpp` вынесены константы игрового цикла и задержки: HID usage сырой мыши, перевод тиков `QueryPerformanceCounter` в мс, альфа EMA для средних frame/latency, границы `dt`, число кадров в очереди DXGI для обычного и низколатентного режимов.
+
+## Окно и время
+- `SetFullscreen()` / `ToggleFullscreen()` переключают borderless fullscreen (монитор текущего окна). Состояние можно задать до `Run()`.
+- `TryGetAudio()`, `TryGetJobSystem()`, `TryGetAssets()` возвращают `nullptr`, если подсистема ещё не создавалась (в отличие от ленивых `Get*()`/`Jobs()`/`Assets()`).
+- `JobSystem::IsIdle()` сообщает, что очередь и выполняемые задачи пусты.
 
 ## Сборка (CMake)
 ```powershell

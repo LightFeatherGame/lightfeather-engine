@@ -28,6 +28,8 @@ constexpr unsigned kDefaultFrameLatency = 2;
 constexpr float kMinDeltaSeconds = 0.0f;
 constexpr float kDefaultMaxDeltaSeconds = 0.1f;
 constexpr float kMinMaxDeltaSeconds = 0.001f;
+constexpr float kMinFixedTimeStepSeconds = 0.0001f;
+constexpr int kMaxFixedStepsPerFrame = 8;
 constexpr float kFpsUpdateInterval = 0.25f;
 
 // Process/loop exit codes.
@@ -350,6 +352,10 @@ void Engine::SetWindowTitle(const std::wstring& title) {
 
 void Engine::RequestResize(int width, int height) {
     if (width <= 0 || height <= 0 || !m_hwnd) return;
+    if (m_fullscreen) {
+        // In borderless fullscreen the window follows the monitor; ignore manual resize.
+        return;
+    }
     RECT rc = { 0, 0, width, height };
     AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
     SetWindowPos(m_hwnd, nullptr, 0, 0, rc.right - rc.left, rc.bottom - rc.top,
@@ -358,6 +364,56 @@ void Engine::RequestResize(int width, int height) {
 
 void Engine::SetMaxDeltaTime(float seconds) {
     m_config.maxDeltaTime = seconds > kMinMaxDeltaSeconds ? seconds : kMinMaxDeltaSeconds;
+}
+
+void Engine::SetTimeScale(float scale) {
+    m_config.timeScale = scale >= 0.0f ? scale : 0.0f;
+}
+
+void Engine::SetFixedTimeStep(float seconds) {
+    if (seconds <= 0.0f) {
+        m_config.fixedTimeStep = 0.0f;
+        m_fixedAccumulator = 0.0;
+        return;
+    }
+    m_config.fixedTimeStep = seconds < kMinFixedTimeStepSeconds ? kMinFixedTimeStepSeconds : seconds;
+}
+
+void Engine::SetFullscreen(bool enabled) {
+    if (m_fullscreen == enabled) return;
+    if (!m_hwnd) {
+        m_fullscreen = enabled;
+        return;
+    }
+
+    if (enabled) {
+        m_windowedPlacement = { sizeof(WINDOWPLACEMENT) };
+        GetWindowPlacement(m_hwnd, &m_windowedPlacement);
+
+        MONITORINFO mi = { sizeof(MONITORINFO) };
+        HMONITOR monitor = MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST);
+        if (!GetMonitorInfoW(monitor, &mi)) return;
+
+        SetWindowLongPtrW(m_hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
+        SetWindowPos(m_hwnd, HWND_TOP,
+            mi.rcMonitor.left, mi.rcMonitor.top,
+            mi.rcMonitor.right - mi.rcMonitor.left,
+            mi.rcMonitor.bottom - mi.rcMonitor.top,
+            SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+        m_fullscreen = true;
+        return;
+    }
+
+    SetWindowLongPtrW(m_hwnd, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+    if (m_windowedPlacement.length == sizeof(WINDOWPLACEMENT)) {
+        SetWindowPlacement(m_hwnd, &m_windowedPlacement);
+    } else {
+        SetWindowPos(m_hwnd, nullptr, 0, 0, m_width, m_height,
+            SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    }
+    SetWindowPos(m_hwnd, nullptr, 0, 0, 0, 0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+    m_fullscreen = false;
 }
 
 void Engine::ApplyPendingResize() {
@@ -419,6 +475,7 @@ void Engine::TickFrame() {
 
     if (paused) {
         m_deltaTime = 0.0f;
+        m_fixedAccumulator = 0.0;
         // Avoid busy-looping while hidden/unfocused.
         Sleep(16);
         m_latency.EndFrame();
@@ -426,11 +483,7 @@ void Engine::TickFrame() {
         return;
     }
 
-    const float maxDt = m_config.maxDeltaTime > kMinMaxDeltaSeconds ? m_config.maxDeltaTime : kDefaultMaxDeltaSeconds;
-    if (dt > maxDt) dt = maxDt;
-    m_deltaTime = dt;
-    m_totalTime += (double)dt;
-    ++m_frameCount;
+    // FPS is based on real frame time.
     m_fpsAccum += dt;
     ++m_fpsFrames;
     if (m_fpsAccum >= kFpsUpdateInterval) {
@@ -438,13 +491,46 @@ void Engine::TickFrame() {
         m_fpsAccum = 0.0f;
         m_fpsFrames = 0;
     }
+    ++m_frameCount;
 
-    m_input.Tick(dt);
+    const float maxDt = m_config.maxDeltaTime > kMinMaxDeltaSeconds ? m_config.maxDeltaTime : kDefaultMaxDeltaSeconds;
+    if (dt > maxDt) dt = maxDt;
+    const float timeScale = m_config.timeScale >= 0.0f ? m_config.timeScale : 0.0f;
+    const float scaledDt = dt * timeScale;
+
+    m_input.Tick(scaledDt);
     // Commit finished asset decodes before the game reads them this frame.
     if (m_assets) m_assets->Poll();
 
     m_latency.SetMarker(LatencyMarker::SimulationStart);
-    m_game->Update(dt, m_input);
+    const float fixedStep = m_config.fixedTimeStep;
+    if (fixedStep > 0.0f) {
+        const float step = fixedStep < kMinFixedTimeStepSeconds ? kMinFixedTimeStepSeconds : fixedStep;
+        m_fixedAccumulator += (double)scaledDt;
+        int steps = 0;
+        while (m_fixedAccumulator + 1e-9 >= (double)step && steps < kMaxFixedStepsPerFrame && m_running && m_game) {
+            m_deltaTime = step;
+            m_totalTime += (double)step;
+            m_game->Update(step, m_input);
+            m_fixedAccumulator -= (double)step;
+            ++steps;
+            if (m_game->WantsQuit()) {
+                Stop();
+                break;
+            }
+        }
+        if (steps == 0) {
+            // No simulation step consumed this frame (e.g. timeScale == 0).
+            m_deltaTime = 0.0f;
+        } else if (steps >= kMaxFixedStepsPerFrame && m_fixedAccumulator > (double)step) {
+            // Avoid spiral of death after stalls.
+            m_fixedAccumulator = 0.0;
+        }
+    } else {
+        m_deltaTime = scaledDt;
+        m_totalTime += (double)scaledDt;
+        m_game->Update(m_deltaTime, m_input);
+    }
     m_latency.SetMarker(LatencyMarker::SimulationEnd);
 
     if (m_game->WantsQuit()) {
@@ -466,6 +552,7 @@ int Engine::Run(IGame& game) {
     m_deltaTime = 0.0f;
     m_unscaledDeltaTime = 0.0f;
     m_totalTime = 0.0;
+    m_fixedAccumulator = 0.0;
     m_frameCount = 0;
     m_fps = 0.0f;
     m_fpsAccum = 0.0f;
@@ -481,6 +568,12 @@ int Engine::Run(IGame& game) {
         g_activeEngine = nullptr;
         m_game = nullptr;
         return kRunFailure;
+    }
+
+    if (m_fullscreen) {
+        // Apply fullscreen requested before Run()/window creation.
+        m_fullscreen = false;
+        SetFullscreen(true);
     }
 
     m_renderer.SetPresentCallbacks(&Engine::OnPresentBegin, &Engine::OnPresentEnd, this);

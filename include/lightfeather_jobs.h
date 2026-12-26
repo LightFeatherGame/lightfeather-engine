@@ -118,6 +118,8 @@ public:
 
     // Approximate number of queued plus running jobs (useful for telemetry).
     size_t PendingJobs() const noexcept;
+    // True when there are no queued or running jobs.
+    bool IsIdle() const noexcept { return PendingJobs() == 0; }
 
 private:
     struct Impl;

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(lightfeather_engine VERSION 1.14.5 LANGUAGES CXX)
+project(lightfeather_engine VERSION 1.15.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -18,6 +18,7 @@ add_subdirectory(deps/lightfeather-input)
 add_subdirectory(deps/lightfeather-renderer)
 add_subdirectory(deps/lightfeather-data)
 add_subdirectory(deps/lightfeather-ui)
+add_subdirectory(deps/lightfeather-pathfinding)
 
 add_library(lightfeather_engine STATIC
     include/lightfeather_assets.h

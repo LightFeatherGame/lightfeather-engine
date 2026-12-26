@@ -35,6 +35,8 @@ struct EngineConfig {
     static constexpr int kDefaultWidth = 960;  // client area width in pixels
     static constexpr int kDefaultHeight = 720; // client area height in pixels
     static constexpr float kDefaultMaxDeltaTime = 0.1f;
+    static constexpr float kDefaultTimeScale = 1.0f;
+    static constexpr float kDefaultFixedTimeStep = 0.0f; // 0 = variable timestep
     // Per-frame scratch arena: reserves address space, commits pages on demand.
     static constexpr size_t kDefaultFrameArenaReserveBytes = 64u * 1024u * 1024u;
     static constexpr size_t kDefaultFrameArenaInitialCommitBytes = 64u * 1024u;
@@ -44,6 +46,12 @@ struct EngineConfig {
     int width = kDefaultWidth;
     int height = kDefaultHeight;
     float maxDeltaTime = kDefaultMaxDeltaTime; // clamp for breakpoints/modal stalls
+    // Scales DeltaTime() passed to Update (0 pauses simulation time, 1 = normal).
+    // UnscaledDeltaTime() and FPS are based on real frame time.
+    float timeScale = kDefaultTimeScale;
+    // Fixed simulation step in seconds (e.g. 1/60). 0 disables fixed stepping and
+    // Update() receives scaled frame delta once per frame.
+    float fixedTimeStep = kDefaultFixedTimeStep;
     bool pauseWhenMinimized = true;
     bool pauseWhenUnfocused = false;
 
@@ -130,11 +138,15 @@ public:
     // If no render endpoint is available, the object remains uninitialized
     // (IsReady() == false) and the game continues without blocking.
     Audio& GetAudio();
+    Audio* TryGetAudio() { return m_audio.get(); }
+    const Audio* TryGetAudio() const { return m_audio.get(); }
     bool HasAudio() const { return m_audio != nullptr; }
 
     // Lazily creates the engine-owned worker pool using m_config.jobs.
     // Main-thread access; the pool is drained and released when Run() exits.
     JobSystem& Jobs();
+    JobSystem* TryGetJobSystem() { return m_jobs.get(); }
+    const JobSystem* TryGetJobSystem() const { return m_jobs.get(); }
     bool HasJobSystem() const { return m_jobs != nullptr; }
 
     // Main-thread scratch memory, rewound automatically at the start of every
@@ -149,6 +161,8 @@ public:
     // Completed loads are committed on the main thread each TickFrame(); call
     // Poll() manually inside a blocking loading screen if needed.
     AssetManager& Assets();
+    AssetManager* TryGetAssets() { return m_assets.get(); }
+    const AssetManager* TryGetAssets() const { return m_assets.get(); }
     bool HasAssets() const { return m_assets != nullptr; }
 
     int Width() const { return m_width; }
@@ -167,6 +181,16 @@ public:
     }
     void SetPauseWhenMinimized(bool enabled) { m_config.pauseWhenMinimized = enabled; }
     void SetPauseWhenUnfocused(bool enabled) { m_config.pauseWhenUnfocused = enabled; }
+
+    // Time scaling. 1 = normal, 0 = pause simulation time, 0.5 = slow motion.
+    // Affects DeltaTime() and fixed-step accumulation; UnscaledDeltaTime() is real time.
+    void SetTimeScale(float scale);
+    float TimeScale() const { return m_config.timeScale; }
+
+    // Fixed simulation step in seconds (e.g. 1.0f/60.0f). 0 disables fixed stepping.
+    void SetFixedTimeStep(float seconds);
+    float FixedTimeStep() const { return m_config.fixedTimeStep; }
+
     float DeltaTime() const { return m_deltaTime; }
     float UnscaledDeltaTime() const { return m_unscaledDeltaTime; }
     double TotalTime() const { return m_totalTime; }
@@ -174,6 +198,12 @@ public:
     float FPS() const { return m_fps; }
     void SetMaxDeltaTime(float seconds);
     float MaxDeltaTime() const { return m_config.maxDeltaTime; }
+
+    // Borderless fullscreen toggle (keeps current desktop resolution).
+    void SetFullscreen(bool enabled);
+    bool IsFullscreen() const { return m_fullscreen; }
+    void ToggleFullscreen() { SetFullscreen(!m_fullscreen); }
+
     const EngineConfig& Config() const { return m_config; }
 
     // Low latency: 1 queued frame + waitable swap chain pacing.
@@ -197,7 +227,7 @@ public:
 
 private:
     static constexpr const char* kEngineName = "LightFeather Engine";
-    static constexpr const char* kEngineVersion = "1.14.5";
+    static constexpr const char* kEngineVersion = "1.15.0";
     static constexpr UINT_PTR kPumpTimerId = 1;
     static constexpr UINT kPumpTimerMs = 16;
 
@@ -222,6 +252,7 @@ private:
     bool m_inTick = false;
     bool m_focused = true;
     bool m_minimized = false;
+    bool m_fullscreen = false;
 
     Input m_input;
     Renderer m_renderer;
@@ -235,10 +266,12 @@ private:
     float m_deltaTime = 0.0f;
     float m_unscaledDeltaTime = 0.0f;
     double m_totalTime = 0.0;
+    double m_fixedAccumulator = 0.0;
     uint64_t m_frameCount = 0;
     float m_fps = 0.0f;
     float m_fpsAccum = 0.0f;
     int m_fpsFrames = 0;
+    WINDOWPLACEMENT m_windowedPlacement = { sizeof(WINDOWPLACEMENT) };
 };
 
 } // namespace lightfeather
