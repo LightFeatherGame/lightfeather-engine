@@ -4,6 +4,18 @@ All notable changes to this project are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.13.0] - 2026-12-26
+
+### Added
+- Async `AssetManager` with worker-side file reads and decoding through `JobSystem`, main-thread texture/mesh/audio/DataStore commits, ready callbacks, blocking load helpers and hot `Reload()`.
+- Asset types for raw bytes, LFRG/BMP/TGA textures (including TGA RLE and origin flags), CRC-checked LFMH meshes, WAV sounds through `Audio`, and DataStore binary/text/JSON configs.
+- Shared cache entries with reference counting, zero-reference LRU eviction for CPU data under `maxCacheBytes`, explicit `UnloadUnused()`, read/write size limits and queue concurrency control.
+- Lazy engine integration through `Engine::Assets()`, `EngineConfig::assets`, and a per-frame main-thread `Poll()` before `IGame::Update()`; assets shut down before audio, jobs and renderer.
+- 190-check `lightfeather_asset_manager_test` covering async completion, callbacks, references, LRU, failures, reloads, every decoder, audio cleanup, lifecycle and shutdown.
+
+### Changed
+- CMake package and `Engine::Version()` updated to 1.13.0.
+
 ## [1.12.0] - 2026-12-26
 
 ### Added

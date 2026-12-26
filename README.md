@@ -1,5 +1,5 @@
 # LightFeather Engine
-> **Версия 1.12.0** · [CHANGELOG](CHANGELOG.md) · [Лицензия MIT](LICENSE) · [Релизы](https://github.com/LightFeatherGame/lightfeather-engine/releases)
+> **Версия 1.13.0** · [CHANGELOG](CHANGELOG.md) · [Лицензия MIT](LICENSE) · [Релизы](https://github.com/LightFeatherGame/lightfeather-engine/releases)
 
 [![Build](https://github.com/LightFeatherGame/lightfeather-engine/actions/workflows/build.yml/badge.svg)](https://github.com/LightFeatherGame/lightfeather-engine/actions/workflows/build.yml)
 
@@ -23,6 +23,7 @@ git clone --recurse-submodules https://github.com/LightFeatherGame/lightfeather-
 - `include/lightfeather_engine.h`, `src/lightfeather_engine.cpp` — окно Win32, игровой цикл, таймер, `IGame`, `Engine::Run(IGame&)`
 - `include/lightfeather_jobs.h`, `src/lightfeather_jobs.cpp` — многопоточный планировщик задач: очереди на воркерах с краживанием работы, `ParallelFor`, `JobHandle`, вложенные ожидания без взаимной блокировки, отмена очередей и backpressure
 - `include/lightfeather_memory.h`, `src/lightfeather_memory.cpp` — низкоуровневая `LinearArena` на зарезервированном диапазоне `VirtualAlloc`, коммит страниц по требованию, маркеры отката и статистика без блокировок
+- `include/lightfeather_assets.h`, `src/lightfeather_assets.cpp` — асинхронный менеджер ресурсов: фоновое чтение/декодирование через `JobSystem`, main-thread commit, кэш с подсчётом ссылок и LRU, горячая перезагрузка, texture/mesh/sound/DataStore-загрузчики
 - `include/lightfeather_audio.h`, `src/lightfeather_audio.cpp`, `src/lightfeather_audio_wav.cpp` — WASAPI-аудио, программный микшер, пространственный звук, шины, мастер-компрессор, лимитер и WAV-загрузчик
 - `LatencyContext` / `Engine::SetLowLatency` — маркеры кадра (input → simulation → render submit → DXGI present), статистика задержки и Reflex-подобное пейсинг-ожидание swap chain перед сэмплингом ввода. `renderSubmitMs` заканчивается перед вызовом `Present`, `presentMs` измеряет сам вызов, а `renderMs` сохраняет комбинированное значение для существующих клиентов. Настоящий NVIDIA Reflex требует закрытого SDK от NVIDIA, но использует тот же DXGI-механизм (waitable swap chain + максимальная очередь кадров 1).
 
@@ -92,6 +93,49 @@ class ScratchExample final : public lightfeather::IGame {
 - `Capacity()`, `Committed()`, `Used()`, `Remaining()`, `PeakUsed()`, `AllocationCount()` и `FailedAllocationCount()` доступны для профилировщика и бюджетов без дополнительных накладных расходов.
 - `LinearArena` не потокобезопасна: один экземпляр должен использоваться одним потоком. Для параллельных временных буферов создайте отдельную арену на задачу или воркер. Конструктор `LinearArena(void* buffer, size_t size)` позволяет работать поверх уже выделенного буфера.
 - `Reset()` и `Rewind()` не вызывают деструкторы. Для нетривиальных объектов уничтожьте их явно до отката либо используйте обычные контейнеры.
+
+## Асинхронные ресурсы
+
+`Engine::Assets()` лениво создаёт `AssetManager` поверх принадлежащих движку `JobSystem`, `Renderer` и (только при первом звуковом ресурсе) `Audio`. Файлы читаются и декодируются воркерами, а GPU-текстуры, меши, звуковые банки и `DataStore` создаются в главном потоке. `Engine` вызывает `Poll()` перед `IGame::Update()`, поэтому ресурс, завершённый к началу кадра, уже доступен игре; готовые callback-и также исполняются в главном потоке.
+
+```cpp
+class LevelAssets final : public lightfeather::IGame {
+    void Initialize(lightfeather::Engine& engine) override {
+        assets = &engine.Assets();
+        // Относительный путь к файлу. Повторный Load с тем же (типом, путём)
+        // вернёт тот же AssetId и увеличит счётчик ссылок.
+        textureAsset = assets->Load(lightfeather::AssetType::Texture, "assets/hero.tga",
+            [](lightfeather::AssetId id, bool ok) {
+                // Вызывается из Poll() в основном потоке после commit.
+                if (ok) LogLoaded(id);
+            });
+        meshAsset = assets->Load(lightfeather::AssetType::Mesh, "assets/hero.lfmesh");
+        rawAsset = assets->LoadMemory(lightfeather::AssetType::Bytes, "generated-map",
+                                     GenerateMapBytes());
+    }
+
+    void Update(float, lightfeather::Input&) override {
+        if (drawn || !assets->IsReady(textureAsset) || !assets->IsReady(meshAsset)) return;
+        // GetTexture/GetMesh/GetBytes... валидны только в состоянии Ready.
+        DrawHero(assets->GetMesh(meshAsset), assets->GetTexture(textureAsset));
+        drawn = true;
+    }
+
+    lightfeather::AssetManager* assets = nullptr;
+    lightfeather::AssetId textureAsset = 0;
+    lightfeather::AssetId meshAsset = 0;
+    lightfeather::AssetId rawAsset = 0;
+    bool drawn = false;
+};
+```
+
+- **Типы:** `Bytes`, `Texture` (LFRG, BMP и 24/32-битный TGA, включая RLE), `Mesh` (LFMH), `Sound` (WAV через аудиоподсистему) и `Data` (бинарный, текстовый или JSON `DataStore`). TGA не имеет сигнатуры, поэтому для него нужен ключ/имя файла с расширением `.tga`, `.icb` или `.vda`; LFRG и BMP определяются по сигнатуре.
+
+- **Кэш и ссылки:** первая загрузка и каждый cache hit владеют одной ссылкой. `Release()` освобождает её, а завершённая запись без ссылок остаётся в кэше до `UnloadUnused()` или LRU-вытеснения. `AssetConfig::maxCacheBytes` ограничивает байты `Bytes`/`Data`, `maxFileBytes` защищает от слишком больших файлов, `maxConcurrentLoads` ограничивает число одновременных фоновых задач. Занятые ссылками записи не вытесняются и могут временно превышать бюджет. GPU-текстуры и меши остаются во владении `Renderer` до его `Shutdown()`; звуковые банки освобождаются при вытеснении.
+
+- **Состояние и ошибки:** `State()`, `Info()`, `LastError()`, `Stats()` и типизированные getter-ы потокобезопасны относительно фонового декодирования. `WaitUntil()` и `LoadBlocking()` подходят для экранов загрузки и тестов. `Reload()` перечитывает файл под тем же `AssetId`, при ошибке запись становится `Failed` без старых данных, а следующая успешная перезагрузка восстанавливает её. Память, зарегистрированная через `LoadMemory()`, не перезагружается.
+
+- **Форматы:** LFRG и LFMH хранят little-endian заголовок; меши проверяют CRC32C, размеры и границы индексов. `EncodeTextureRGBA()` и `EncodeMesh()` создают корректные буферы для инструментов и тестов. `lightfeather_asset_manager_test` покрывает 190 проверок фоновой загрузки, callback-ов, ссылок, LRU, ошибок, reload, декодеров всех типов, звука и shutdown.
 
 ## Звук и микшер
 

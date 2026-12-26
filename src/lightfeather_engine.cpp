@@ -55,6 +55,8 @@ Engine::Engine(const EngineConfig& config)
       m_width(config.width), m_height(config.height) {}
 
 Engine::~Engine() {
+    if (m_assets) m_assets->Shutdown();
+    m_assets.reset();
     m_audio.reset();
     m_jobs.reset();
 }
@@ -70,6 +72,11 @@ Audio& Engine::GetAudio() {
 JobSystem& Engine::Jobs() {
     if (!m_jobs) m_jobs = std::make_unique<JobSystem>(m_config.jobs);
     return *m_jobs;
+}
+
+AssetManager& Engine::Assets() {
+    if (!m_assets) m_assets = std::make_unique<AssetManager>(*this, m_config.assets);
+    return *m_assets;
 }
 
 bool Engine::CreateWindowAndDevice() {
@@ -379,6 +386,8 @@ void Engine::TickFrame() {
     if (dt > kMaxDeltaSeconds) dt = kMaxDeltaSeconds;
 
     m_input.Tick(dt);
+    // Commit finished asset decodes before the game reads them this frame.
+    if (m_assets) m_assets->Poll();
 
     m_latency.SetMarker(LatencyMarker::SimulationStart);
     m_game->Update(dt, m_input);
@@ -403,6 +412,8 @@ int Engine::Run(IGame& game) {
 
     if (!CreateWindowAndDevice()) {
         ShutdownWindowAndDevice();
+        if (m_assets) m_assets->Shutdown();
+        m_assets.reset();
         if (m_audio) m_audio->Shutdown();
         m_audio.reset();
         m_jobs.reset();
@@ -426,7 +437,9 @@ int Engine::Run(IGame& game) {
     if (m_hwnd) KillTimer(m_hwnd, kPumpTimerId);
     m_input.EnableRelativeMouse(m_hwnd, false);
     m_input.StopAllVibration();
-    // Drain audio and jobs while game and renderer resources are still alive.
+    // Drain assets first: it may own audio sounds and needs live workers/renderer.
+    if (m_assets) m_assets->Shutdown();
+    m_assets.reset();
     if (m_audio) m_audio->Shutdown();
     m_audio.reset();
     m_jobs.reset();

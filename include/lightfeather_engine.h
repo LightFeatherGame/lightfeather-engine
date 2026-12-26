@@ -1,4 +1,5 @@
 #pragma once
+#include "lightfeather_assets.h"
 #include "lightfeather_audio.h"
 #include "lightfeather_input.h"
 #include "lightfeather_jobs.h"
@@ -45,6 +46,7 @@ struct EngineConfig {
     // use jobs pay no thread or memory cost.
     JobSystemConfig jobs;
     AudioConfig audio;
+    AssetConfig assets;
     size_t frameArenaReserveBytes = kDefaultFrameArenaReserveBytes;
     size_t frameArenaInitialCommitBytes = kDefaultFrameArenaInitialCommitBytes;
 };
@@ -137,6 +139,13 @@ public:
     LinearArena& FrameArena() { return m_frameArena; }
     const LinearArena& FrameArena() const { return m_frameArena; }
 
+    // Lazily creates the engine-owned asset manager on top of Jobs(), Renderer
+    // and Audio (Audio is initialized only when a Sound asset is committed).
+    // Completed loads are committed on the main thread each TickFrame(); call
+    // Poll() manually inside a blocking loading screen if needed.
+    AssetManager& Assets();
+    bool HasAssets() const { return m_assets != nullptr; }
+
     int Width() const { return m_width; }
     int Height() const { return m_height; }
     HWND Window() const { return m_hwnd; }
@@ -164,7 +173,7 @@ public:
 
 private:
     static constexpr const char* kEngineName = "LightFeather Engine";
-    static constexpr const char* kEngineVersion = "1.12.0";
+    static constexpr const char* kEngineVersion = "1.13.0";
     static constexpr UINT_PTR kPumpTimerId = 1;
     static constexpr UINT kPumpTimerMs = 16;
 
@@ -192,6 +201,7 @@ private:
     Renderer m_renderer;
     std::unique_ptr<JobSystem> m_jobs;
     std::unique_ptr<Audio> m_audio;
+    std::unique_ptr<AssetManager> m_assets;
     LatencyContext m_latency;
     IGame* m_game = nullptr;
     LARGE_INTEGER m_freq = {};

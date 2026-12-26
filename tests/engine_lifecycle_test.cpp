@@ -8,6 +8,10 @@ public:
     void Initialize(lightfeather::Engine& engine) override {
         m_engine = &engine;
         m_arenaValid = engine.FrameArena().IsValid();
+        auto& assets = engine.Assets();
+        m_assetId = assets.LoadMemory(lightfeather::AssetType::Bytes, "lifecycle-probe",
+                                      std::vector<uint8_t>{ 0x4C, 0x46, 0x41 });
+        m_assetsAvailable = engine.HasAssets() && m_assetId != lightfeather::AssetManager::InvalidAsset;
         m_window = engine.Window();
         auto& jobs = engine.Jobs();
         std::atomic<uint64_t> sum{ 0 };
@@ -61,6 +65,12 @@ public:
     void OnResize(int, int) override {}
     void Update(float, lightfeather::Input&) override {
         if (!m_engine) return;
+        ++m_updateFrames;
+        const auto* assetBytes = m_engine->Assets().GetBytes(m_assetId);
+        if (assetBytes && assetBytes->size() == 3 && (*assetBytes)[0] == 0x4C &&
+            (*assetBytes)[1] == 0x46 && (*assetBytes)[2] == 0x41) {
+            m_assetsWorked = true;
+        }
         auto& arena = m_engine->FrameArena();
         auto* value = arena.AllocateArray<uint64_t>();
         if (value) {
@@ -70,13 +80,14 @@ public:
         }
     }
     void Render(lightfeather::Renderer&) override {}
-    bool WantsQuit() const override { return true; }
+    bool WantsQuit() const override { return m_assetsWorked || m_updateFrames >= 5000; }
 
     HWND Window() const { return m_window; }
     bool GraphicsInitialized() const { return m_graphicsInitialized; }
     bool JobsWorked() const { return m_jobsWorked; }
     bool FrameArenaWorked() const { return m_frameArenaWorked; }
     bool AudioWorked() const { return m_audioWorked; }
+    bool AssetsWorked() const { return m_assetsAvailable && m_assetsWorked; }
 
 private:
     lightfeather::Engine* m_engine = nullptr;
@@ -86,6 +97,10 @@ private:
     bool m_arenaValid = false;
     bool m_frameArenaWorked = false;
     bool m_audioWorked = false;
+    bool m_assetsAvailable = false;
+    bool m_assetsWorked = false;
+    uint32_t m_updateFrames = 0;
+    lightfeather::AssetId m_assetId = lightfeather::AssetManager::InvalidAsset;
 };
 
 } // namespace
@@ -107,6 +122,7 @@ int main() {
         if (!game.GraphicsInitialized()) return 4;
         if (!game.JobsWorked() || engine.HasJobSystem()) return 5;
         if (!game.AudioWorked() || engine.HasAudio()) return 7;
+        if (!game.AssetsWorked() || engine.HasAssets()) return 8;
         if (!game.FrameArenaWorked() || !engine.FrameArena().IsValid() ||
             engine.FrameArena().AllocationCount() != 1 ||
             engine.FrameArena().Used() < sizeof(uint64_t)) return 6;

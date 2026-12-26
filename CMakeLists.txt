@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(lightfeather_engine VERSION 1.12.0 LANGUAGES CXX)
+project(lightfeather_engine VERSION 1.13.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -20,10 +20,12 @@ add_subdirectory(deps/lightfeather-data)
 add_subdirectory(deps/lightfeather-ui)
 
 add_library(lightfeather_engine STATIC
+    include/lightfeather_assets.h
     include/lightfeather_audio.h
     include/lightfeather_engine.h
     include/lightfeather_jobs.h
     include/lightfeather_memory.h
+    src/lightfeather_assets.cpp
     src/lightfeather_audio.cpp
     src/lightfeather_audio_internal.h
     src/lightfeather_audio_wav.cpp
@@ -41,6 +43,10 @@ if(LIGHTFEATHER_ENGINE_BUILD_TESTS)
     add_executable(lightfeather_engine_lifecycle_test tests/engine_lifecycle_test.cpp)
     target_link_libraries(lightfeather_engine_lifecycle_test PRIVATE lightfeather_engine)
     add_test(NAME lightfeather_engine_lifecycle COMMAND lightfeather_engine_lifecycle_test)
+
+    add_executable(lightfeather_asset_manager_test tests/asset_manager_test.cpp)
+    target_link_libraries(lightfeather_asset_manager_test PRIVATE lightfeather_engine)
+    add_test(NAME lightfeather_asset_manager COMMAND lightfeather_asset_manager_test)
 
     add_executable(lightfeather_job_system_test tests/job_system_test.cpp)
     target_link_libraries(lightfeather_job_system_test PRIVATE lightfeather_engine)
