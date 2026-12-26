@@ -75,4 +75,12 @@ if(LIGHTFEATHER_ENGINE_BUILD_TESTS)
 
     add_executable(lightfeather_audio_bench tests/audio_bench.cpp)
     target_link_libraries(lightfeather_audio_bench PRIVATE lightfeather_engine)
+
+    add_executable(lightfeather_engine_3d_smoke_test tests/engine_3d_smoke_test.cpp)
+    target_link_libraries(lightfeather_engine_3d_smoke_test PRIVATE lightfeather_engine)
+    add_test(NAME lightfeather_engine_3d_smoke COMMAND lightfeather_engine_3d_smoke_test)
+
+    add_executable(lightfeather_engine_texture_animation_test tests/engine_texture_animation_test.cpp)
+    target_link_libraries(lightfeather_engine_texture_animation_test PRIVATE lightfeather_engine)
+    add_test(NAME lightfeather_engine_texture_animation COMMAND lightfeather_engine_texture_animation_test)
 endif()
