@@ -44,6 +44,8 @@ struct EngineConfig {
     int width = kDefaultWidth;
     int height = kDefaultHeight;
     float maxDeltaTime = kDefaultMaxDeltaTime; // clamp for breakpoints/modal stalls
+    bool pauseWhenMinimized = true;
+    bool pauseWhenUnfocused = false;
 
     // Worker pool is created lazily by Engine::Jobs(), so games that do not
     // use jobs pay no thread or memory cost.
@@ -186,7 +188,7 @@ public:
 
 private:
     static constexpr const char* kEngineName = "LightFeather Engine";
-    static constexpr const char* kEngineVersion = "1.14.0";
+    static constexpr const char* kEngineVersion = "1.14.1";
     static constexpr UINT_PTR kPumpTimerId = 1;
     static constexpr UINT kPumpTimerMs = 16;
 

@@ -363,9 +363,11 @@ void Engine::TickFrame() {
 
     m_frameArena.Reset();
     m_latency.BeginFrame();
+    const bool paused = (m_config.pauseWhenMinimized && m_minimized) ||
+                        (m_config.pauseWhenUnfocused && !m_focused);
     // Always pace on the waitable swap chain when available. This prevents the
     // CPU from queueing ahead and reduces Present jitter/stutter in windowed mode.
-    if (!m_inModalLoop) m_renderer.WaitForFrameLatency();
+    if (!m_inModalLoop && !paused) m_renderer.WaitForFrameLatency();
     m_latency.SetMarker(LatencyMarker::InputSample);
 
     // Snapshot previous input state before dispatching this frame's messages.
@@ -397,6 +399,16 @@ void Engine::TickFrame() {
     m_lastTick = now;
     if (dt < kMinDeltaSeconds) dt = kMinDeltaSeconds;
     m_unscaledDeltaTime = dt;
+
+    if (paused) {
+        m_deltaTime = 0.0f;
+        // Avoid busy-looping while hidden/unfocused.
+        Sleep(16);
+        m_latency.EndFrame();
+        m_inTick = false;
+        return;
+    }
+
     const float maxDt = m_config.maxDeltaTime > kMinMaxDeltaSeconds ? m_config.maxDeltaTime : kDefaultMaxDeltaSeconds;
     if (dt > maxDt) dt = maxDt;
     m_deltaTime = dt;

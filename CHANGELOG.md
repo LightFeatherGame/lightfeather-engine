@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.14.1] - 2026-12-26
+
+### Added
+- `EngineConfig::pauseWhenMinimized` (default `true`) and `pauseWhenUnfocused` (default `false`) to avoid busy-looping and skip Update/Render while paused.
+
+### Changed
+- Engine version/CMake updated to 1.14.1.
+
 ## [1.14.0] - 2026-12-26
 
 ### Added
