@@ -18,3 +18,7 @@
 	path = deps/lightfeather-ui
 	url = https://github.com/LightFeatherGame/lightfeather-ui.git
 	branch = main
+[submodule "deps/lightfeather-pathfinding"]
+	path = deps/lightfeather-pathfinding
+	url = https://github.com/LightFeatherGame/lightfeather-pathfinding.git
+	branch = main
