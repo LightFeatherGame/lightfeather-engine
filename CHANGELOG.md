@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.14.5] - 2026-12-26
+
+### Added
+- `Engine::IsPaused()`, `SetPauseWhenMinimized()`, `SetPauseWhenUnfocused()`.
+
+### Changed
+- Updated `lightfeather-input` submodule to 1.5.1 (`ClearAllBindings`, collision-safe action timers, sequence serialization).
+- Engine version/CMake updated to 1.14.5.
+
 ## [1.14.4] - 2026-12-26
 
 ### Added

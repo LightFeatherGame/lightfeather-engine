@@ -161,6 +161,12 @@ public:
     void RequestQuit() { Stop(); }
     bool IsFocused() const { return m_focused; }
     bool IsMinimized() const { return m_minimized; }
+    bool IsPaused() const {
+        return (m_config.pauseWhenMinimized && m_minimized) ||
+               (m_config.pauseWhenUnfocused && !m_focused);
+    }
+    void SetPauseWhenMinimized(bool enabled) { m_config.pauseWhenMinimized = enabled; }
+    void SetPauseWhenUnfocused(bool enabled) { m_config.pauseWhenUnfocused = enabled; }
     float DeltaTime() const { return m_deltaTime; }
     float UnscaledDeltaTime() const { return m_unscaledDeltaTime; }
     double TotalTime() const { return m_totalTime; }
@@ -191,7 +197,7 @@ public:
 
 private:
     static constexpr const char* kEngineName = "LightFeather Engine";
-    static constexpr const char* kEngineVersion = "1.14.4";
+    static constexpr const char* kEngineVersion = "1.14.5";
     static constexpr UINT_PTR kPumpTimerId = 1;
     static constexpr UINT kPumpTimerMs = 16;
 
