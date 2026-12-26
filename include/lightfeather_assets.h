@@ -120,6 +120,7 @@ public:
 
     bool IsReady(AssetId id) const { return State(id) == AssetState::Ready; }
     bool IsFailed(AssetId id) const { return State(id) == AssetState::Failed; }
+    bool IsLoading(AssetId id) const;
     AssetState State(AssetId id) const;
     AssetInfo Info(AssetId id) const;
     std::string LastError(AssetId id) const;
@@ -139,6 +140,8 @@ public:
     // Blocks until this asset reaches Ready or Failed, pumping Poll() meanwhile.
     // Returns true when ready. Useful for loading screens and tests.
     bool WaitUntil(AssetId id);
+    // Waits for all currently queued/loading assets.
+    void WaitAll();
     AssetId LoadBlocking(AssetType type, const std::string& path, bool* ok = nullptr);
 
     // Reference accounting. A completed entry with zero references stays cached

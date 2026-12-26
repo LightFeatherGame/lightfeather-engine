@@ -909,6 +909,13 @@ size_t AssetManager::Poll() {
     return work.size();
 }
 
+bool AssetManager::IsLoading(AssetId id) const {
+    auto entry = FindEntry(id);
+    if (!entry) return false;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return entry->state == AssetState::Pending || entry->state == AssetState::Loading;
+}
+
 bool AssetManager::WaitUntil(AssetId id) {
     while (true) {
         JobHandle handle;
@@ -937,6 +944,34 @@ bool AssetManager::WaitUntil(AssetId id) {
                     entry.payload.decodeError = "asset load job did not complete";
                 }
             }
+        } else {
+            std::this_thread::yield();
+        }
+        Poll();
+    }
+}
+
+void AssetManager::WaitAll() {
+    while (true) {
+        JobHandle handle;
+        AssetId pending = InvalidAsset;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            for (const auto& e : m_entries) {
+                if (!e) continue;
+                if (e->state == AssetState::Pending || e->state == AssetState::Loading) {
+                    pending = e->id;
+                    handle = e->job;
+                    break;
+                }
+            }
+        }
+        if (pending == InvalidAsset) {
+            Poll();
+            return;
+        }
+        if (handle.IsValid()) {
+            try { handle.Wait(); } catch (...) {}
         } else {
             std::this_thread::yield();
         }
