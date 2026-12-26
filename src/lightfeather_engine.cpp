@@ -447,8 +447,7 @@ void Engine::TickFrame() {
 
     m_frameArena.Reset();
     m_latency.BeginFrame();
-    const bool paused = (m_config.pauseWhenMinimized && m_minimized) ||
-                        (m_config.pauseWhenUnfocused && !m_focused);
+    const bool paused = IsPaused();
     // Always pace on the waitable swap chain when available. This prevents the
     // CPU from queueing ahead and reduces Present jitter/stutter in windowed mode.
     if (!m_inModalLoop && !paused) m_renderer.WaitForFrameLatency();
@@ -570,12 +569,8 @@ int Engine::Run(IGame& game) {
     m_fpsFrames = 0;
 
     if (!CreateWindowAndDevice()) {
+        ShutdownSubsystems();
         ShutdownWindowAndDevice();
-        if (m_assets) m_assets->Shutdown();
-        m_assets.reset();
-        if (m_audio) m_audio->Shutdown();
-        m_audio.reset();
-        m_jobs.reset();
         g_activeEngine = nullptr;
         m_game = nullptr;
         return kRunFailure;
@@ -602,12 +597,7 @@ int Engine::Run(IGame& game) {
     if (m_hwnd) KillTimer(m_hwnd, kPumpTimerId);
     m_input.EnableRelativeMouse(m_hwnd, false);
     m_input.StopAllVibration();
-    // Drain assets first: it may own audio sounds and needs live workers/renderer.
-    if (m_assets) m_assets->Shutdown();
-    m_assets.reset();
-    if (m_audio) m_audio->Shutdown();
-    m_audio.reset();
-    m_jobs.reset();
+    ShutdownSubsystems();
     ShutdownWindowAndDevice();
     g_activeEngine = nullptr;
     m_game = nullptr;

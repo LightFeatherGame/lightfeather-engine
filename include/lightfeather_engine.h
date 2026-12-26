@@ -235,6 +235,7 @@ private:
     void ShutdownWindowAndDevice();
     void TickFrame();
     void ApplyPendingResize();
+    void ShutdownSubsystems();
     static void OnPresentBegin(void* context);
     static void OnPresentEnd(void* context);
 

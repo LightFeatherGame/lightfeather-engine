@@ -73,9 +73,10 @@ struct JobSystem::Impl {
         std::deque<TaskNode*> tasks;
     };
 
-    explicit Impl(const JobSystemConfig& config)
+    explicit Impl(JobSystem* ownerSystem, const JobSystemConfig& config)
         : workerCount(ResolveWorkerCount(config.workerCount)),
           maxQueuedJobs(config.maxQueuedJobs) {
+        owner = ownerSystem;
         queues.reserve(workerCount);
         for (unsigned i = 0; i < workerCount; ++i) {
             queues.push_back(std::make_unique<Queue>());
@@ -394,8 +395,7 @@ struct JobSystem::Impl {
 
 JobSystem::JobSystem(const JobSystemConfig& config) {
     try {
-        m_impl = std::make_unique<Impl>(config);
-        m_impl->owner = this;
+        m_impl = std::make_unique<Impl>(this, config);
     } catch (...) {
         m_impl.reset();
         throw;
