@@ -486,8 +486,11 @@ void Engine::TickFrame() {
     if (paused) {
         m_deltaTime = 0.0f;
         m_fixedAccumulator = 0.0;
-        // Avoid busy-looping while hidden/unfocused.
-        Sleep(kPausedSleepMs);
+        // Avoid busy-looping while hidden/unfocused. In modal loops the timer
+        // drives TickFrame, so blocking here would freeze message processing.
+        if (!m_inModalLoop) {
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, kPausedSleepMs, QS_ALLINPUT);
+        }
         m_latency.EndFrame();
         m_inTick = false;
         return;
@@ -516,35 +519,38 @@ void Engine::TickFrame() {
     const float fixedStep = m_config.fixedTimeStep;
     if (fixedStep > 0.0f) {
         const float step = fixedStep < kMinFixedTimeStepSeconds ? kMinFixedTimeStepSeconds : fixedStep;
-        m_fixedAccumulator += (double)scaledDt;
+        const double stepD = static_cast<double>(step);
+        if (scaledDt > 0.0f) {
+            m_fixedAccumulator += static_cast<double>(scaledDt);
+        }
         int steps = 0;
-        while (m_fixedAccumulator + kFixedStepEpsilon >= (double)step && steps < kMaxFixedStepsPerFrame && m_running && m_game) {
+        while (m_fixedAccumulator + kFixedStepEpsilon >= stepD && steps < kMaxFixedStepsPerFrame && m_running && m_game) {
             m_deltaTime = step;
-            m_totalTime += (double)step;
+            m_totalTime += stepD;
             m_game->Update(step, m_input);
-            m_fixedAccumulator -= (double)step;
+            m_fixedAccumulator -= stepD;
             ++steps;
-            if (m_game->WantsQuit()) {
-                Stop();
+            if (!m_running || m_game->WantsQuit()) {
+                if (m_game->WantsQuit()) Stop();
                 break;
             }
         }
         if (steps == 0) {
             // No simulation step consumed this frame (e.g. timeScale == 0).
             m_deltaTime = 0.0f;
-        } else if (steps >= kMaxFixedStepsPerFrame && m_fixedAccumulator > (double)step) {
+        } else if (steps >= kMaxFixedStepsPerFrame && m_fixedAccumulator > stepD) {
             // Avoid spiral of death after stalls.
             m_fixedAccumulator = 0.0;
         }
     } else {
         m_deltaTime = scaledDt;
-        m_totalTime += (double)scaledDt;
+        m_totalTime += static_cast<double>(scaledDt);
         m_game->Update(m_deltaTime, m_input);
+        if (m_game->WantsQuit()) Stop();
     }
     m_latency.SetMarker(LatencyMarker::SimulationEnd);
 
-    if (m_game->WantsQuit()) {
-        Stop();
+    if (!m_running) {
         m_inTick = false;
         return;
     }
