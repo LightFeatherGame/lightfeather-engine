@@ -24,9 +24,11 @@ constexpr uint64_t kFirstFrameId = 1;
 constexpr unsigned kLowLatencyFrameLatency = 1;
 constexpr unsigned kDefaultFrameLatency = 2;
 
-// Simulation dt bounds: negative/oversized deltas are clamped to avoid huge steps.
+// Simulation dt bounds: negative deltas are clamped; max is configurable.
 constexpr float kMinDeltaSeconds = 0.0f;
-constexpr float kMaxDeltaSeconds = 0.1f;
+constexpr float kDefaultMaxDeltaSeconds = 0.1f;
+constexpr float kMinMaxDeltaSeconds = 0.001f;
+constexpr float kFpsUpdateInterval = 0.25f;
 
 // Process/loop exit codes.
 constexpr int kRunFailure = -1;
@@ -213,7 +215,12 @@ void Engine::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         return; // DefWindowProc still gets WM_INPUT from WndProc for cleanup
     }
 
+    case WM_ACTIVATEAPP:
+        m_focused = (wParam == TRUE);
+        if (!m_focused) m_input.Reset();
+        return;
     case WM_KILLFOCUS:
+        m_focused = false;
         m_input.Reset();
         return;
 
@@ -234,6 +241,7 @@ void Engine::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         return;
 
     case WM_SIZE: {
+        m_minimized = (wParam == SIZE_MINIMIZED);
         int w = LOWORD(lParam);
         int h = HIWORD(lParam);
         if (w > 0 && h > 0 && m_renderer.IsReady()) {
@@ -330,6 +338,11 @@ void Engine::OnPresentEnd(void* context) {
     engine->m_latency.SetMarker(LatencyMarker::PresentEnd);
 }
 
+void Engine::SetWindowTitle(const std::wstring& title) {
+    m_config.windowTitle = title;
+    if (m_hwnd) SetWindowTextW(m_hwnd, m_config.windowTitle.c_str());
+}
+
 void Engine::ApplyPendingResize() {
     if (m_pendingWidth <= 0 || m_pendingHeight <= 0 ||
         !m_renderer.OnResize(m_pendingWidth, m_pendingHeight)) {
@@ -383,7 +396,19 @@ void Engine::TickFrame() {
                static_cast<float>(m_freq.QuadPart);
     m_lastTick = now;
     if (dt < kMinDeltaSeconds) dt = kMinDeltaSeconds;
-    if (dt > kMaxDeltaSeconds) dt = kMaxDeltaSeconds;
+    m_unscaledDeltaTime = dt;
+    const float maxDt = m_config.maxDeltaTime > kMinMaxDeltaSeconds ? m_config.maxDeltaTime : kDefaultMaxDeltaSeconds;
+    if (dt > maxDt) dt = maxDt;
+    m_deltaTime = dt;
+    m_totalTime += (double)dt;
+    ++m_frameCount;
+    m_fpsAccum += dt;
+    ++m_fpsFrames;
+    if (m_fpsAccum >= kFpsUpdateInterval) {
+        m_fps = m_fpsFrames > 0 ? (float)m_fpsFrames / m_fpsAccum : 0.0f;
+        m_fpsAccum = 0.0f;
+        m_fpsFrames = 0;
+    }
 
     m_input.Tick(dt);
     // Commit finished asset decodes before the game reads them this frame.
@@ -409,6 +434,13 @@ int Engine::Run(IGame& game) {
     m_game = &game;
     g_activeEngine = this;
     m_running = true;
+    m_deltaTime = 0.0f;
+    m_unscaledDeltaTime = 0.0f;
+    m_totalTime = 0.0;
+    m_frameCount = 0;
+    m_fps = 0.0f;
+    m_fpsAccum = 0.0f;
+    m_fpsFrames = 0;
 
     if (!CreateWindowAndDevice()) {
         ShutdownWindowAndDevice();

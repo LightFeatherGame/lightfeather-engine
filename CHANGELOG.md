@@ -4,6 +4,18 @@ All notable changes to this project are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.14.0] - 2026-12-26
+
+### Added
+- Engine frame stats: `DeltaTime()`, `UnscaledDeltaTime()`, `TotalTime()`, `FrameCount()`, `FPS()` (smoothed).
+- `EngineConfig::maxDeltaTime` (default 0.1s) for clamping large frame deltas.
+- `Engine::SetWindowTitle()`, `Engine::RequestQuit()`, `Engine::Config()`.
+- Window state: `Engine::IsFocused()`, `Engine::IsMinimized()`.
+
+### Changed
+- Engine version/CMake updated to 1.14.0.
+- Updated `lightfeather-input` submodule to 1.4.0 (flat action timers/buffers, radial dead zone, timed vibration, binding helpers, action vectors, device-state queries).
+
 ## [1.13.0] - 2026-12-26
 
 ### Added

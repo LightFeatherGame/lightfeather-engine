@@ -7,6 +7,7 @@
 #include "lightfeather_renderer.h"
 #include <windows.h>
 #include <cstdint>
+#include <memory>
 #include <string>
 
 // ------------------------------------------------------------
@@ -33,6 +34,7 @@ struct EngineConfig {
     static constexpr const wchar_t* kDefaultWindowClass = L"LightFeatherEngineWindow";
     static constexpr int kDefaultWidth = 960;  // client area width in pixels
     static constexpr int kDefaultHeight = 720; // client area height in pixels
+    static constexpr float kDefaultMaxDeltaTime = 0.1f;
     // Per-frame scratch arena: reserves address space, commits pages on demand.
     static constexpr size_t kDefaultFrameArenaReserveBytes = 64u * 1024u * 1024u;
     static constexpr size_t kDefaultFrameArenaInitialCommitBytes = 64u * 1024u;
@@ -41,6 +43,7 @@ struct EngineConfig {
     std::wstring windowClass = kDefaultWindowClass;
     int width = kDefaultWidth;
     int height = kDefaultHeight;
+    float maxDeltaTime = kDefaultMaxDeltaTime; // clamp for breakpoints/modal stalls
 
     // Worker pool is created lazily by Engine::Jobs(), so games that do not
     // use jobs pay no thread or memory cost.
@@ -151,6 +154,16 @@ public:
     HWND Window() const { return m_hwnd; }
 
     void SetRelativeMouse(bool enable) { m_input.EnableRelativeMouse(m_hwnd, enable); }
+    void SetWindowTitle(const std::wstring& title);
+    void RequestQuit() { Stop(); }
+    bool IsFocused() const { return m_focused; }
+    bool IsMinimized() const { return m_minimized; }
+    float DeltaTime() const { return m_deltaTime; }
+    float UnscaledDeltaTime() const { return m_unscaledDeltaTime; }
+    double TotalTime() const { return m_totalTime; }
+    uint64_t FrameCount() const { return m_frameCount; }
+    float FPS() const { return m_fps; }
+    const EngineConfig& Config() const { return m_config; }
 
     // Low latency: 1 queued frame + waitable swap chain pacing.
     void SetLowLatency(bool enabled);
@@ -173,7 +186,7 @@ public:
 
 private:
     static constexpr const char* kEngineName = "LightFeather Engine";
-    static constexpr const char* kEngineVersion = "1.13.0";
+    static constexpr const char* kEngineVersion = "1.14.0";
     static constexpr UINT_PTR kPumpTimerId = 1;
     static constexpr UINT kPumpTimerMs = 16;
 
@@ -196,6 +209,8 @@ private:
     bool m_running = true;
     bool m_inModalLoop = false;
     bool m_inTick = false;
+    bool m_focused = true;
+    bool m_minimized = false;
 
     Input m_input;
     Renderer m_renderer;
@@ -206,6 +221,13 @@ private:
     IGame* m_game = nullptr;
     LARGE_INTEGER m_freq = {};
     LARGE_INTEGER m_lastTick = {};
+    float m_deltaTime = 0.0f;
+    float m_unscaledDeltaTime = 0.0f;
+    double m_totalTime = 0.0;
+    uint64_t m_frameCount = 0;
+    float m_fps = 0.0f;
+    float m_fpsAccum = 0.0f;
+    int m_fpsFrames = 0;
 };
 
 } // namespace lightfeather
