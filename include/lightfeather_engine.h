@@ -157,6 +157,7 @@ public:
 
     void SetRelativeMouse(bool enable) { m_input.EnableRelativeMouse(m_hwnd, enable); }
     void SetWindowTitle(const std::wstring& title);
+    void RequestResize(int width, int height);
     void RequestQuit() { Stop(); }
     bool IsFocused() const { return m_focused; }
     bool IsMinimized() const { return m_minimized; }
@@ -165,6 +166,8 @@ public:
     double TotalTime() const { return m_totalTime; }
     uint64_t FrameCount() const { return m_frameCount; }
     float FPS() const { return m_fps; }
+    void SetMaxDeltaTime(float seconds);
+    float MaxDeltaTime() const { return m_config.maxDeltaTime; }
     const EngineConfig& Config() const { return m_config; }
 
     // Low latency: 1 queued frame + waitable swap chain pacing.
@@ -188,7 +191,7 @@ public:
 
 private:
     static constexpr const char* kEngineName = "LightFeather Engine";
-    static constexpr const char* kEngineVersion = "1.14.3";
+    static constexpr const char* kEngineVersion = "1.14.4";
     static constexpr UINT_PTR kPumpTimerId = 1;
     static constexpr UINT kPumpTimerMs = 16;
 

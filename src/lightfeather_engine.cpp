@@ -348,6 +348,18 @@ void Engine::SetWindowTitle(const std::wstring& title) {
     if (m_hwnd) SetWindowTextW(m_hwnd, m_config.windowTitle.c_str());
 }
 
+void Engine::RequestResize(int width, int height) {
+    if (width <= 0 || height <= 0 || !m_hwnd) return;
+    RECT rc = { 0, 0, width, height };
+    AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
+    SetWindowPos(m_hwnd, nullptr, 0, 0, rc.right - rc.left, rc.bottom - rc.top,
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+void Engine::SetMaxDeltaTime(float seconds) {
+    m_config.maxDeltaTime = seconds > kMinMaxDeltaSeconds ? seconds : kMinMaxDeltaSeconds;
+}
+
 void Engine::ApplyPendingResize() {
     if (m_pendingWidth <= 0 || m_pendingHeight <= 0 ||
         !m_renderer.OnResize(m_pendingWidth, m_pendingHeight)) {

@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.14.4] - 2026-12-26
+
+### Added
+- `Engine::RequestResize(width,height)` and `Engine::SetMaxDeltaTime()/MaxDeltaTime()` for runtime control.
+
+### Changed
+- Engine version/CMake updated to 1.14.4.
+
 ## [1.14.3] - 2026-12-26
 
 ### Added
