@@ -93,11 +93,16 @@ bool Engine::CreateWindowAndDevice() {
     wc.lpszClassName = m_config.windowClass.c_str();
 
     if (!RegisterClassExW(&wc)) {
-        MessageBoxW(nullptr, L"Failed to register window class.", m_config.windowTitle.c_str(),
-            MB_ICONERROR | MB_OK);
-        return false;
+        const DWORD err = GetLastError();
+        if (err != ERROR_CLASS_ALREADY_EXISTS) {
+            MessageBoxW(nullptr, L"Failed to register window class.", m_config.windowTitle.c_str(),
+                MB_ICONERROR | MB_OK);
+            return false;
+        }
+        // Class already registered (e.g. previous engine instance) - reuse it.
+    } else {
+        m_windowClassRegistered = true;
     }
-    m_windowClassRegistered = true;
 
     RECT rc = { 0, 0, m_width, m_height };
     AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
