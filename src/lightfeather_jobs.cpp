@@ -7,6 +7,7 @@
 #include <deque>
 #include <limits>
 #include <mutex>
+#include <shared_mutex>
 #include <thread>
 #include <vector>
 
@@ -21,11 +22,15 @@ struct JobState {
     std::exception_ptr error;
     std::mutex mutex;
     std::condition_variable cv;
+    std::vector<std::function<void(const std::exception_ptr&)>> continuations;
 };
 
 struct JobHandleAccess {
     static JobHandle Make(std::shared_ptr<JobState> state) {
         return JobHandle(std::move(state));
+    }
+    static std::shared_ptr<JobState> Get(const JobHandle& handle) {
+        return handle.m_state;
     }
 };
 
@@ -38,17 +43,49 @@ constexpr unsigned kInvalidWorkerIndex = std::numeric_limits<unsigned>::max();
 constexpr size_t kChunksPerParallelism = 4;
 constexpr auto kWaitSlice = std::chrono::microseconds(250);
 
+// Lifecycle phases. Active accepts public submissions; Draining finishes all
+// accepted work (including continuations that are still waiting on their
+// dependencies) and still accepts those internal continuations; CancelPending
+// rejects new work and cancels queued/internal pending work.
+constexpr unsigned kPhaseActive = 0;
+constexpr unsigned kPhaseDraining = 1;
+constexpr unsigned kPhaseCancelPending = 2;
+
 thread_local const void* t_workerOwner = nullptr;
 thread_local unsigned t_workerIndex = kInvalidWorkerIndex;
 thread_local const void* t_runningOwner = nullptr;
 thread_local unsigned t_runningIndex = 0;
 thread_local unsigned t_runningDepth = 0;
 
+struct CompletionWorkItem {
+    std::function<void(const std::exception_ptr&)> continuation;
+    std::exception_ptr error;
+};
+
+struct CompletionTrampoline {
+    std::vector<CompletionWorkItem> queue;
+};
+
+// Continuations can complete other jobs (chains, cancellation propagation).
+// Queueing nested completions here keeps stack depth constant for long chains.
+thread_local CompletionTrampoline* t_completionTrampoline = nullptr;
+
 unsigned ResolveWorkerCount(unsigned requested) {
     if (requested != 0) return std::min(requested, kMaxConfiguredWorkerCount);
     const unsigned hardware = std::thread::hardware_concurrency();
     const unsigned usable = hardware > 1 ? hardware - 1 : 0;
     return std::min(usable, JobSystem::kMaxAutoWorkerCount);
+}
+
+bool IsCancellationError(const std::exception_ptr& error) {
+    if (!error) return false;
+    try {
+        std::rethrow_exception(error);
+    } catch (const JobCancelledError&) {
+        return true;
+    } catch (...) {
+        return false;
+    }
 }
 
 } // namespace
@@ -60,12 +97,22 @@ struct JobSystem::Impl {
         std::atomic<bool> failed{ false };
         std::mutex errorMutex;
         std::exception_ptr firstError;
+        std::function<void(size_t, size_t)> body;
     };
 
     struct TaskNode {
         std::function<void()> fn;
         std::shared_ptr<detail::JobState> state;
         std::shared_ptr<BatchState> batch; // non-null for internal ParallelFor chunks
+        size_t first = 0;
+        size_t last = 0;
+    };
+
+    struct JoinState {
+        std::shared_ptr<detail::JobState> completion;
+        std::function<void()> task;
+        std::atomic<unsigned> outcome{ 0 }; // 0 pending, 1 enqueued, 2 failed
+        std::atomic<size_t> remaining{ 0 };
     };
 
     struct Queue {
@@ -100,12 +147,15 @@ struct JobSystem::Impl {
 
     unsigned workerCount = 0;
     size_t maxQueuedJobs = 0;
-    std::atomic<bool> running{ true };
-    std::atomic<bool> stopping{ false };
+    JobSystem* owner = nullptr;
+    std::atomic<unsigned> phase{ kPhaseActive };
     std::atomic<size_t> pending{ 0 };
+    std::atomic<unsigned> idleWorkers{ 0 };
     std::atomic<uint64_t> nextId{ 0 };
     std::atomic<unsigned> roundRobin{ 0 };
-    std::mutex dispatchMutex;
+    // Submissions take shared locks so independent producer threads can enqueue
+    // concurrently; Shutdown takes an exclusive lock to stop/cancel queues.
+    mutable std::shared_mutex dispatchMutex;
     std::mutex waitMutex;
     std::condition_variable waitCv;
     std::vector<std::unique_ptr<Queue>> queues;
@@ -163,23 +213,88 @@ struct JobSystem::Impl {
         return state;
     }
 
-    JobSystem* owner = nullptr;
-
     static void CompleteState(detail::JobState& state, std::exception_ptr error = {}) {
-        if (error) {
+        std::vector<std::function<void(const std::exception_ptr&)>> continuations;
+        std::exception_ptr effectiveError;
+        {
             std::lock_guard<std::mutex> lock(state.mutex);
-            state.error = std::move(error);
+            if (state.done.load(std::memory_order_acquire)) return;
+            if (error) state.error = std::move(error);
+            if (state.error) {
+                effectiveError = state.error;
+            } else if (state.cancelled.load(std::memory_order_acquire)) {
+                effectiveError = std::make_exception_ptr(JobCancelledError());
+            }
+            continuations.swap(state.continuations);
+            state.done.store(true, std::memory_order_release);
         }
-        state.done.store(true, std::memory_order_release);
         state.cv.notify_all();
+        if (continuations.empty()) return;
+
+        if (CompletionTrampoline* trampoline = t_completionTrampoline) {
+            for (auto& continuation : continuations) {
+                try {
+                    trampoline->queue.push_back(
+                        CompletionWorkItem{ std::move(continuation), effectiveError });
+                } catch (...) {
+                    try {
+                        continuation(effectiveError);
+                    } catch (...) {
+                        // Continuations are internal scheduling hooks; they must not throw.
+                    }
+                }
+            }
+            return;
+        }
+
+        CompletionTrampoline trampoline;
+        t_completionTrampoline = &trampoline;
+        for (auto& continuation : continuations) {
+            try {
+                trampoline.queue.push_back(
+                    CompletionWorkItem{ std::move(continuation), effectiveError });
+            } catch (...) {
+                try {
+                    continuation(effectiveError);
+                } catch (...) {
+                }
+            }
+        }
+        for (size_t i = 0; i < trampoline.queue.size(); ++i) {
+            CompletionWorkItem item = std::move(trampoline.queue[i]);
+            try {
+                item.continuation(item.error);
+            } catch (...) {
+                // Continuations are internal scheduling hooks; they must not throw.
+            }
+        }
+        t_completionTrampoline = nullptr;
+    }
+
+    static void CompleteStateCancelled(detail::JobState& state) {
+        state.cancelled.store(true, std::memory_order_release);
+        CompleteState(state);
+    }
+
+    static void CompleteStateFromDependencyError(detail::JobState& state,
+                                                 const std::exception_ptr& error) {
+        if (IsCancellationError(error)) {
+            CompleteStateCancelled(state);
+        } else {
+            CompleteState(state, error);
+        }
     }
 
     void WakeOne() {
+        // idleWorkers is incremented under waitMutex before the task check, so
+        // seeing zero here means no worker is between check and wait.
+        if (idleWorkers.load(std::memory_order_acquire) == 0) return;
         std::lock_guard<std::mutex> lock(waitMutex);
         waitCv.notify_one();
     }
 
     void WakeAll() {
+        if (idleWorkers.load(std::memory_order_acquire) == 0) return;
         std::lock_guard<std::mutex> lock(waitMutex);
         waitCv.notify_all();
     }
@@ -207,6 +322,24 @@ struct JobSystem::Impl {
         return false;
     }
 
+    bool ReserveContinuationPending() {
+        std::shared_lock<std::shared_mutex> dispatchLock(dispatchMutex);
+        if (phase.load(std::memory_order_acquire) != kPhaseActive) return false;
+        return ReservePending();
+    }
+
+    struct PendingGuard {
+        Impl* impl = nullptr;
+
+        explicit PendingGuard(Impl* target) : impl(target) {}
+        PendingGuard(const PendingGuard&) = delete;
+        PendingGuard& operator=(const PendingGuard&) = delete;
+        ~PendingGuard() {
+            if (impl) impl->FinishPending();
+        }
+        void Release() noexcept { impl = nullptr; }
+    };
+
     unsigned SelectSubmitQueue() noexcept {
         const unsigned local = LocalQueueIndex();
         if (local != kInvalidWorkerIndex && local < workerCount) return local;
@@ -219,6 +352,16 @@ struct JobSystem::Impl {
         queue.tasks.push_back(node);
     }
 
+    // Requires dispatchMutex and a pending reservation for node.
+    void PushNodeReserved(std::function<void()> task, const std::shared_ptr<detail::JobState>& state) {
+        auto node = std::make_unique<TaskNode>();
+        node->fn = std::move(task);
+        node->state = state;
+        const unsigned queueIndex = SelectSubmitQueue();
+        PushReserved(*queues[queueIndex], node.get());
+        node.release();
+    }
+
     bool HasAnyTask() {
         for (auto& queue : queues) {
             std::lock_guard<std::mutex> lock(queue->mutex);
@@ -229,6 +372,7 @@ struct JobSystem::Impl {
 
     TaskNode* TryTakeTask() {
         if (queues.empty()) return nullptr;
+        if (phase.load(std::memory_order_acquire) == kPhaseCancelPending) return nullptr;
 
         const unsigned count = static_cast<unsigned>(queues.size());
         const unsigned local = LocalQueueIndex();
@@ -260,29 +404,67 @@ struct JobSystem::Impl {
     }
 
     static void StoreBatchError(BatchState& batch, std::exception_ptr error) {
-        if (!batch.failed.exchange(true, std::memory_order_acq_rel)) {
+        std::lock_guard<std::mutex> lock(batch.errorMutex);
+        if (!batch.firstError) batch.firstError = std::move(error);
+        batch.failed.store(true, std::memory_order_release);
+    }
+
+    static void CompleteBatch(BatchState& batch) {
+        std::exception_ptr batchError;
+        {
             std::lock_guard<std::mutex> lock(batch.errorMutex);
-            batch.firstError = std::move(error);
+            batchError = batch.firstError;
         }
+        const bool cancelled = IsCancellationError(batchError);
+        if (cancelled) batch.completion->cancelled.store(true, std::memory_order_release);
+        CompleteState(*batch.completion, cancelled ? std::exception_ptr{} : batchError);
     }
 
     static void CompleteBatchChunk(BatchState& batch, std::exception_ptr error = {}) {
         if (error) StoreBatchError(batch, std::move(error));
         if (batch.remaining.fetch_sub(1, std::memory_order_acq_rel) == 1) {
-            CompleteState(*batch.completion);
+            CompleteBatch(batch);
         }
+    }
+
+    static void RunBatchChunk(BatchState& batch, size_t first, size_t last) {
+        if (batch.body && !batch.failed.load(std::memory_order_acquire)) {
+            try {
+                batch.body(first, last);
+            } catch (...) {
+                StoreBatchError(batch, std::current_exception());
+            }
+        }
+        CompleteBatchChunk(batch);
+    }
+
+    void ExecuteInline(std::function<void()> task, const std::shared_ptr<detail::JobState>& state) {
+        std::exception_ptr error;
+        try {
+            task();
+        } catch (...) {
+            error = std::current_exception();
+        }
+        CompleteState(*state, std::move(error));
+        FinishPending();
     }
 
     void RunNode(TaskNode* node) {
         std::shared_ptr<detail::JobState> state = std::move(node->state);
         std::shared_ptr<BatchState> batch = std::move(node->batch);
+        const size_t first = node->first;
+        const size_t last = node->last;
         std::exception_ptr error;
         {
             ExecutionScope scope(this);
-            try {
-                node->fn();
-            } catch (...) {
-                error = std::current_exception();
+            if (batch) {
+                RunBatchChunk(*batch, first, last);
+            } else {
+                try {
+                    node->fn();
+                } catch (...) {
+                    error = std::current_exception();
+                }
             }
         }
         delete node;
@@ -290,7 +472,6 @@ struct JobSystem::Impl {
             CompleteState(*state, std::move(error));
         } else if (error && batch) {
             // ParallelFor chunks normally account for completion themselves.
-            // This path keeps the batch live if an internal callable throws.
             CompleteBatchChunk(*batch, std::move(error));
         }
         FinishPending();
@@ -313,9 +494,19 @@ struct JobSystem::Impl {
             }
 
             std::unique_lock<std::mutex> lock(waitMutex);
-            if (HasAnyTask()) continue;
-            if (stopping.load(std::memory_order_acquire)) break;
+            idleWorkers.fetch_add(1, std::memory_order_release);
+            if (HasAnyTask()) {
+                idleWorkers.fetch_sub(1, std::memory_order_release);
+                continue;
+            }
+            const unsigned currentPhase = phase.load(std::memory_order_acquire);
+            if (currentPhase == kPhaseCancelPending ||
+                (currentPhase == kPhaseDraining && pending.load(std::memory_order_acquire) == 0)) {
+                idleWorkers.fetch_sub(1, std::memory_order_release);
+                break;
+            }
             waitCv.wait(lock);
+            idleWorkers.fetch_sub(1, std::memory_order_release);
         }
         t_workerOwner = nullptr;
         t_workerIndex = kInvalidWorkerIndex;
@@ -347,8 +538,7 @@ struct JobSystem::Impl {
         std::shared_ptr<BatchState> batch = std::move(node->batch);
         delete node;
         if (state) {
-            state->cancelled.store(true, std::memory_order_release);
-            CompleteState(*state);
+            CompleteStateCancelled(*state);
         } else if (batch) {
             CompleteBatchChunk(*batch, std::make_exception_ptr(JobCancelledError()));
         }
@@ -356,7 +546,9 @@ struct JobSystem::Impl {
     }
 
     void BeginStopping() {
-        stopping.store(true, std::memory_order_release);
+        unsigned expected = kPhaseActive;
+        phase.compare_exchange_strong(expected, kPhaseCancelPending,
+                                      std::memory_order_acq_rel);
         WakeAll();
     }
 
@@ -367,14 +559,68 @@ struct JobSystem::Impl {
         workers.clear();
     }
 
+    // Public submission path: checks the active phase and reserves pending.
+    bool EnqueueTask(std::function<void()> task, const std::shared_ptr<detail::JobState>& state) {
+        if (!task || !state) return false;
+        {
+            std::shared_lock<std::shared_mutex> dispatchLock(dispatchMutex);
+            if (phase.load(std::memory_order_acquire) != kPhaseActive) return false;
+            if (!ReservePending()) return false;
+
+            if (workerCount == 0) {
+                dispatchLock.unlock();
+                ExecuteInline(std::move(task), state);
+                return true;
+            }
+            try {
+                PushNodeReserved(std::move(task), state);
+            } catch (...) {
+                FinishPending();
+                throw;
+            }
+        }
+        WakeOne();
+        return true;
+    }
+
+    // Internal continuation path: pending was already reserved when the
+    // continuation was accepted. Allowed while draining as well as while active.
+    // Returns false without touching the reservation when the pool is cancelling;
+    // the caller must then cancel the handle and release pending. Returns true
+    // when the reservation has been consumed (queued/executed, or failed and
+    // completed with an exception).
+    bool EnqueueReservedTask(std::function<void()> task,
+                             const std::shared_ptr<detail::JobState>& state) {
+        if (!task || !state) return false;
+        std::shared_lock<std::shared_mutex> dispatchLock(dispatchMutex);
+        if (phase.load(std::memory_order_acquire) == kPhaseCancelPending) return false;
+        if (workerCount == 0) {
+            dispatchLock.unlock();
+            ExecuteInline(std::move(task), state);
+            return true;
+        }
+        try {
+            PushNodeReserved(std::move(task), state);
+        } catch (...) {
+            dispatchLock.unlock();
+            CompleteState(*state, std::current_exception());
+            FinishPending();
+            return true;
+        }
+        dispatchLock.unlock();
+        WakeOne();
+        return true;
+    }
+
     void Shutdown(ShutdownMode mode) {
-        bool expected = true;
-        if (!running.compare_exchange_strong(expected, false, std::memory_order_acq_rel)) return;
+        const unsigned target = (mode == ShutdownMode::Drain) ? kPhaseDraining
+                                                              : kPhaseCancelPending;
+        unsigned expected = kPhaseActive;
+        if (!phase.compare_exchange_strong(expected, target, std::memory_order_acq_rel)) return;
 
         std::vector<TaskNode*> cancelled;
         {
-            std::lock_guard<std::mutex> dispatchLock(dispatchMutex);
-            stopping.store(true, std::memory_order_release);
+            std::unique_lock<std::shared_mutex> dispatchLock(dispatchMutex);
             if (mode == ShutdownMode::CancelPending) {
                 for (auto& queue : queues) {
                     std::lock_guard<std::mutex> queueLock(queue->mutex);
@@ -389,7 +635,8 @@ struct JobSystem::Impl {
 
         for (TaskNode* node : cancelled) CancelNode(node);
         JoinWorkers();
-        queues.clear();
+        // Queues intentionally stay allocated: external waiters may still be
+        // inspecting them after Shutdown returns. They are destroyed with Impl.
     }
 };
 
@@ -411,40 +658,229 @@ JobSystem::~JobSystem() {
 
 JobHandle JobSystem::Submit(std::function<void()> task) {
     if (!task || !m_impl) return JobHandle{};
-
     std::shared_ptr<detail::JobState> state = m_impl->MakeState();
-    std::unique_lock<std::mutex> dispatchLock(m_impl->dispatchMutex);
-    if (!m_impl->running.load(std::memory_order_acquire) || !m_impl->ReservePending()) {
-        return JobHandle{};
-    }
+    if (!m_impl->EnqueueTask(std::move(task), state)) return JobHandle{};
+    return detail::JobHandleAccess::Make(std::move(state));
+}
 
-    if (m_impl->workerCount == 0) {
-        dispatchLock.unlock();
-        std::exception_ptr error;
-        try {
-            task();
-        } catch (...) {
-            error = std::current_exception();
+JobHandle JobSystem::SubmitAfter(const JobHandle& dependency, std::function<void()> task) {
+    if (!task || !m_impl) return JobHandle{};
+    if (m_impl->phase.load(std::memory_order_acquire) != kPhaseActive) return JobHandle{};
+
+    auto depState = detail::JobHandleAccess::Get(dependency);
+    if (!depState) return Submit(std::move(task));
+    if (depState->owner != this) return JobHandle{};
+
+    Impl* impl = m_impl.get();
+    auto contState = impl->MakeState();
+
+    // Fast path: dependency already completed.
+    bool depDone = false;
+    bool depCancelled = false;
+    std::exception_ptr depError;
+    {
+        std::lock_guard<std::mutex> lock(depState->mutex);
+        depDone = depState->done.load(std::memory_order_acquire);
+        if (depDone) {
+            depCancelled = depState->cancelled.load(std::memory_order_acquire);
+            depError = depState->error;
         }
-        Impl::CompleteState(*state, std::move(error));
-        m_impl->FinishPending();
-        return detail::JobHandleAccess::Make(std::move(state));
+    }
+    if (depDone) {
+        if (depCancelled) {
+            Impl::CompleteStateCancelled(*contState);
+            return detail::JobHandleAccess::Make(std::move(contState));
+        }
+        if (depError) {
+            Impl::CompleteState(*contState, depError);
+            return detail::JobHandleAccess::Make(std::move(contState));
+        }
+        if (!impl->EnqueueTask(std::move(task), contState)) return JobHandle{};
+        return detail::JobHandleAccess::Make(std::move(contState));
     }
 
-    auto node = std::make_unique<Impl::TaskNode>();
-    node->fn = std::move(task);
-    node->state = state;
-    const unsigned queueIndex = m_impl->SelectSubmitQueue();
+    // Reserve pending now so chains and waiting continuations respect
+    // backpressure and Drain shutdown waits for them.
+    if (!impl->ReserveContinuationPending()) return JobHandle{};
+    Impl::PendingGuard reservation(impl);
+
+    auto taskPtr = std::make_shared<std::function<void()>>(std::move(task));
+    std::function<void(const std::exception_ptr&)> continuation =
+        [impl, contState, taskPtr](const std::exception_ptr& error) {
+            if (error) {
+                Impl::CompleteStateFromDependencyError(*contState, error);
+                impl->FinishPending();
+                return;
+            }
+            if (!impl->EnqueueReservedTask(std::move(*taskPtr), contState)) {
+                Impl::CompleteStateCancelled(*contState);
+                impl->FinishPending();
+            }
+        };
+
+    bool registered = false;
+    {
+        std::lock_guard<std::mutex> lock(depState->mutex);
+        if (!depState->done.load(std::memory_order_acquire)) {
+            depState->continuations.push_back(std::move(continuation));
+            registered = true;
+        } else {
+            depCancelled = depState->cancelled.load(std::memory_order_acquire);
+            depError = depState->error;
+        }
+    }
+
+    if (!registered) {
+        if (depCancelled) {
+            Impl::CompleteStateCancelled(*contState);
+            impl->FinishPending();
+            reservation.Release();
+            return detail::JobHandleAccess::Make(std::move(contState));
+        }
+        if (depError) {
+            Impl::CompleteState(*contState, depError);
+            impl->FinishPending();
+            reservation.Release();
+            return detail::JobHandleAccess::Make(std::move(contState));
+        }
+        if (!impl->EnqueueReservedTask(std::move(*taskPtr), contState)) {
+            Impl::CompleteStateCancelled(*contState);
+            impl->FinishPending();
+        }
+        reservation.Release();
+        return detail::JobHandleAccess::Make(std::move(contState));
+    }
+
+    // Ownership of the pending reservation moved to the registered continuation.
+    reservation.Release();
+    return detail::JobHandleAccess::Make(std::move(contState));
+}
+
+JobHandle JobSystem::SubmitAfter(std::initializer_list<JobHandle> dependencies,
+                                 std::function<void()> task) {
+    return SubmitAfter(std::vector<JobHandle>(dependencies), std::move(task));
+}
+
+JobHandle JobSystem::SubmitAfter(const std::vector<JobHandle>& dependencies,
+                                 std::function<void()> task) {
+    if (!task || !m_impl) return JobHandle{};
+    if (m_impl->phase.load(std::memory_order_acquire) != kPhaseActive) return JobHandle{};
+
+    Impl* impl = m_impl.get();
+    std::vector<std::shared_ptr<detail::JobState>> states;
+    states.reserve(dependencies.size());
+    for (const JobHandle& dependency : dependencies) {
+        auto state = detail::JobHandleAccess::Get(dependency);
+        if (!state) continue;
+        if (state->owner != this) return JobHandle{};
+
+        bool done = false;
+        bool cancelled = false;
+        std::exception_ptr error;
+        {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            done = state->done.load(std::memory_order_acquire);
+            if (done) {
+                cancelled = state->cancelled.load(std::memory_order_acquire);
+                error = state->error;
+            }
+        }
+        if (done) {
+            if (cancelled) {
+                auto failed = impl->MakeState();
+                Impl::CompleteStateCancelled(*failed);
+                return detail::JobHandleAccess::Make(std::move(failed));
+            }
+            if (error) {
+                auto failed = impl->MakeState();
+                Impl::CompleteState(*failed, error);
+                return detail::JobHandleAccess::Make(std::move(failed));
+            }
+            continue;
+        }
+        states.push_back(std::move(state));
+    }
+    if (states.empty()) return Submit(std::move(task));
+
+    if (!impl->ReserveContinuationPending()) return JobHandle{};
+    Impl::PendingGuard reservation(impl);
+
+    auto join = std::make_shared<Impl::JoinState>();
+    join->completion = impl->MakeState();
+    join->task = std::move(task);
+    join->remaining.store(states.size(), std::memory_order_relaxed);
+
+    std::function<void(const std::exception_ptr&)> onDependencyDone =
+        [impl, join](const std::exception_ptr& error) {
+            if (error) {
+                unsigned expectedOutcome = 0;
+                if (join->outcome.compare_exchange_strong(expectedOutcome, 2,
+                                                          std::memory_order_acq_rel)) {
+                    Impl::CompleteStateFromDependencyError(*join->completion, error);
+                    impl->FinishPending();
+                }
+                return;
+            }
+            if (join->outcome.load(std::memory_order_acquire) != 0) return;
+            if (join->remaining.fetch_sub(1, std::memory_order_acq_rel) != 1) return;
+
+            unsigned expectedOutcome = 0;
+            if (!join->outcome.compare_exchange_strong(expectedOutcome, 1,
+                                                       std::memory_order_acq_rel)) {
+                return;
+            }
+            if (!impl->EnqueueReservedTask(std::move(join->task), join->completion)) {
+                Impl::CompleteStateCancelled(*join->completion);
+                impl->FinishPending();
+            }
+        };
+
     try {
-        m_impl->PushReserved(*m_impl->queues[queueIndex], node.get());
+        for (const auto& state : states) {
+            if (join->outcome.load(std::memory_order_acquire) != 0) break;
+
+            bool done = false;
+            bool cancelled = false;
+            std::exception_ptr error;
+            {
+                std::lock_guard<std::mutex> lock(state->mutex);
+                done = state->done.load(std::memory_order_acquire);
+                if (!done) {
+                    state->continuations.push_back(onDependencyDone);
+                } else {
+                    cancelled = state->cancelled.load(std::memory_order_acquire);
+                    error = state->error;
+                }
+            }
+            if (done) {
+                if (cancelled) {
+                    onDependencyDone(std::make_exception_ptr(JobCancelledError()));
+                } else {
+                    onDependencyDone(error);
+                }
+            }
+        }
     } catch (...) {
-        m_impl->FinishPending();
+        unsigned expectedOutcome = 0;
+        const bool won = join->outcome.compare_exchange_strong(expectedOutcome, 2,
+                                                               std::memory_order_acq_rel);
+        // If another callback already settled the join, it consumed the pending
+        // reservation; otherwise PendingGuard releases it while unwinding.
+        if (!won) reservation.Release();
         throw;
     }
-    node.release();
-    dispatchLock.unlock();
-    m_impl->WakeOne();
-    return detail::JobHandleAccess::Make(std::move(state));
+
+    // Ownership of the pending reservation moved to the join callback/task.
+    reservation.Release();
+    return detail::JobHandleAccess::Make(join->completion);
+}
+
+JobHandle JobSystem::WhenAll(const std::vector<JobHandle>& dependencies) {
+    return SubmitAfter(dependencies, []() {});
+}
+
+JobHandle JobSystem::WhenAll(std::initializer_list<JobHandle> dependencies) {
+    return SubmitAfter(std::vector<JobHandle>(dependencies), []() {});
 }
 
 void JobSystem::WaitIdle() const {
@@ -465,7 +901,7 @@ void JobSystem::ParallelForImpl(size_t begin, size_t end, size_t grain,
         }
     };
 
-    if (!m_impl || !m_impl->running.load(std::memory_order_acquire)) {
+    if (!m_impl || m_impl->phase.load(std::memory_order_acquire) != kPhaseActive) {
         throw JobCancelledError();
     }
     if (m_impl->workerCount == 0 || count <= grain) {
@@ -485,8 +921,8 @@ void JobSystem::ParallelForImpl(size_t begin, size_t end, size_t grain,
 
     auto batch = std::make_shared<Impl::BatchState>();
     batch->completion = m_impl->MakeState();
+    batch->body = std::move(body);
     batch->remaining.store(chunkCount, std::memory_order_relaxed);
-    auto sharedBody = std::make_shared<std::function<void(size_t, size_t)>>(std::move(body));
 
     std::vector<std::unique_ptr<Impl::TaskNode>> nodes;
     nodes.reserve(chunkCount);
@@ -495,24 +931,16 @@ void JobSystem::ParallelForImpl(size_t begin, size_t end, size_t grain,
         const size_t last = std::min(end, first + chunkSize);
         auto node = std::make_unique<Impl::TaskNode>();
         node->batch = batch;
-        node->fn = [batch, sharedBody, first, last]() {
-            if (!batch->failed.load(std::memory_order_acquire)) {
-                try {
-                    (*sharedBody)(first, last);
-                } catch (...) {
-                    Impl::StoreBatchError(*batch, std::current_exception());
-                }
-            }
-            Impl::CompleteBatchChunk(*batch);
-        };
+        node->first = first;
+        node->last = last;
         nodes.push_back(std::move(node));
     }
 
     size_t enqueued = 0;
     std::exception_ptr enqueueError;
     {
-        std::lock_guard<std::mutex> dispatchLock(m_impl->dispatchMutex);
-        if (!m_impl->running.load(std::memory_order_acquire)) {
+        std::shared_lock<std::shared_mutex> dispatchLock(m_impl->dispatchMutex);
+        if (m_impl->phase.load(std::memory_order_acquire) != kPhaseActive) {
             enqueueError = std::make_exception_ptr(JobCancelledError());
         } else {
             for (; enqueued < nodes.size(); ++enqueued) {
@@ -533,7 +961,7 @@ void JobSystem::ParallelForImpl(size_t begin, size_t end, size_t grain,
         Impl::StoreBatchError(*batch, enqueueError);
         const size_t unscheduled = nodes.size() - enqueued;
         if (batch->remaining.fetch_sub(unscheduled, std::memory_order_acq_rel) == unscheduled) {
-            Impl::CompleteState(*batch->completion);
+            Impl::CompleteBatch(*batch);
         }
     }
     for (size_t i = 0; i < enqueued; ++i) nodes[i].release();
@@ -549,6 +977,91 @@ void JobSystem::ParallelForImpl(size_t begin, size_t end, size_t grain,
     if (error) std::rethrow_exception(error);
 }
 
+JobHandle JobSystem::ParallelForAsyncImpl(size_t begin, size_t end, size_t grain,
+                                          std::function<void(size_t, size_t)> body) {
+    if (begin >= end || !body) return JobHandle{};
+    if (!m_impl || m_impl->phase.load(std::memory_order_acquire) != kPhaseActive) {
+        std::shared_ptr<detail::JobState> state;
+        if (m_impl) {
+            state = m_impl->MakeState();
+        } else {
+            state = std::make_shared<detail::JobState>();
+            state->owner = this;
+        }
+        Impl::CompleteStateCancelled(*state);
+        return detail::JobHandleAccess::Make(std::move(state));
+    }
+
+    const size_t count = end - begin;
+    grain = std::max<size_t>(1, grain);
+
+    auto batch = std::make_shared<Impl::BatchState>();
+    batch->completion = m_impl->MakeState();
+    batch->body = std::move(body);
+
+    if (m_impl->workerCount == 0) {
+        batch->remaining.store(1, std::memory_order_relaxed);
+        Impl::RunBatchChunk(*batch, begin, end);
+        return detail::JobHandleAccess::Make(batch->completion);
+    }
+
+    size_t chunkSize = grain;
+    size_t chunkCount = 1;
+    if (count > grain) {
+        const size_t parallelism = static_cast<size_t>(m_impl->workerCount) + 1;
+        const size_t desiredChunks = std::min(count, parallelism * kChunksPerParallelism);
+        const size_t balanced = count / desiredChunks + (count % desiredChunks != 0 ? 1u : 0u);
+        chunkSize = std::max(grain, balanced);
+        chunkCount = (count - 1) / chunkSize + 1;
+    }
+    batch->remaining.store(chunkCount, std::memory_order_relaxed);
+
+    std::vector<std::unique_ptr<Impl::TaskNode>> nodes;
+    nodes.reserve(chunkCount);
+    for (size_t chunk = 0; chunk < chunkCount; ++chunk) {
+        const size_t first = begin + chunk * chunkSize;
+        const size_t last = std::min(end, first + chunkSize);
+        auto node = std::make_unique<Impl::TaskNode>();
+        node->batch = batch;
+        node->first = first;
+        node->last = last;
+        nodes.push_back(std::move(node));
+    }
+
+    size_t enqueued = 0;
+    std::exception_ptr enqueueError;
+    {
+        std::shared_lock<std::shared_mutex> dispatchLock(m_impl->dispatchMutex);
+        if (m_impl->phase.load(std::memory_order_acquire) != kPhaseActive) {
+            enqueueError = std::make_exception_ptr(JobCancelledError());
+        } else {
+            for (; enqueued < nodes.size(); ++enqueued) {
+                const unsigned queueIndex = m_impl->SelectSubmitQueue();
+                m_impl->pending.fetch_add(1, std::memory_order_relaxed);
+                try {
+                    m_impl->PushReserved(*m_impl->queues[queueIndex], nodes[enqueued].get());
+                } catch (...) {
+                    m_impl->FinishPending();
+                    enqueueError = std::current_exception();
+                    break;
+                }
+            }
+        }
+    }
+
+    if (enqueueError) {
+        Impl::StoreBatchError(*batch, enqueueError);
+        const size_t unscheduled = nodes.size() - enqueued;
+        if (batch->remaining.fetch_sub(unscheduled, std::memory_order_acq_rel) == unscheduled) {
+            Impl::CompleteBatch(*batch);
+        }
+    }
+    for (size_t i = 0; i < enqueued; ++i) nodes[i].release();
+    if (enqueued > 0) m_impl->WakeAll();
+
+    return detail::JobHandleAccess::Make(batch->completion);
+}
+
 void JobSystem::Shutdown(ShutdownMode mode) {
     if (!m_impl) return;
     if (m_impl->IsPermanentWorker() || m_impl->IsExecutingHere()) {
@@ -562,7 +1075,7 @@ unsigned JobSystem::WorkerCount() const noexcept {
 }
 
 bool JobSystem::IsRunning() const noexcept {
-    return m_impl && m_impl->running.load(std::memory_order_acquire);
+    return m_impl && m_impl->phase.load(std::memory_order_acquire) == kPhaseActive;
 }
 
 bool JobSystem::IsWorkerThread() const noexcept {
@@ -586,14 +1099,11 @@ uint64_t JobHandle::Id() const noexcept {
 }
 
 void JobHandle::Wait() const {
-    if (!m_state || m_state->done.load(std::memory_order_acquire)) {
-        if (m_state && m_state->cancelled.load(std::memory_order_acquire)) {
-            throw JobCancelledError();
-        }
-        return;
+    if (!m_state) return;
+    if (!m_state->done.load(std::memory_order_acquire)) {
+        JobSystem* owner = m_state->owner;
+        if (owner && owner->m_impl) owner->m_impl->WaitForState(*m_state);
     }
-    JobSystem* owner = m_state->owner;
-    if (owner && owner->m_impl) owner->m_impl->WaitForState(*m_state);
     if (m_state->cancelled.load(std::memory_order_acquire)) {
         throw JobCancelledError();
     }

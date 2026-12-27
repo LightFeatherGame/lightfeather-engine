@@ -1,5 +1,5 @@
 ﻿# LightFeather Engine
-> **Версия 1.15.0** · [CHANGELOG](CHANGELOG.md) · [Лицензия MIT](LICENSE) · [Релизы](https://github.com/LightFeatherGame/lightfeather-engine/releases)
+> **Версия 1.16.0** · [CHANGELOG](CHANGELOG.md) · [Лицензия MIT](LICENSE) · [Релизы](https://github.com/LightFeatherGame/lightfeather-engine/releases)
 
 [![Build](https://github.com/LightFeatherGame/lightfeather-engine/actions/workflows/build.yml/badge.svg)](https://github.com/LightFeatherGame/lightfeather-engine/actions/workflows/build.yml)
 
@@ -54,10 +54,11 @@ class UpdateSystem final : public lightfeather::IGame {
 };
 ```
 
-- `ParallelFor(count, grain, fn)` и `ParallelFor(begin, end, grain, fn)` делят диапазон на задачи не меньше `grain`, балансируя их по числу потоков. Вызывающий поток исполняет часть работы сам. При исключении обработка новых фрагментов прекращается, а первое исключение перебрасывается после завершения уже запущенных фрагментов.
+- `ParallelFor(count, grain, fn)` и `ParallelFor(begin, end, grain, fn)` делят диапазон на задачи не меньше `grain`, балансируя их по числу потоков. Вызывающий поток исполняет часть работы сам. При исключении обработка новых фрагментов прекращается, а первое исключение перебрасывается после завершения уже запущенных фрагментов. `ParallelForAsync(...)` возвращает `JobHandle` сразу, не выполняя callback на вызывающем потоке (если в пуле есть воркеры), и поддерживает те же ошибки и отмену.
 - `Submit(fn)` возвращает копируемый `JobHandle`. `Wait()` перебрасывает исключение задачи, `IsDone()` и `IsCancelled()` доступны без блокировки. Ожидание внутри задачи помогает исполнять очередь и поэтому не приводит к взаимной блокировке пула.
-- `Shutdown(ShutdownMode::Drain)` (и деструктор) завершает принятые задачи. `ShutdownMode::CancelPending` снимает ещё не начатые задачи и сообщает о них через `JobCancelledError` в `Wait()` или `ParallelFor()`. После остановки `Submit()` возвращает невалидный handle, а `ParallelFor()` выбрасывает `JobCancelledError`. `Engine::Run()` сам выгружает пул до освобождения ресурсов рендерера.
-- `PendingJobs()` и `WorkerCount()` подходят для телеметрии и профилировщика. Краживание работы и очереди не требуют аллокаций на исполнение задачи: узел очереди и состояние handle выделяются один раз при постановке.
+- `SubmitAfter(dependency, fn)` / `SubmitAfter({deps...}, fn)` и `WhenAll(deps)` строят цепочки и DAG-зависимости: задача запускается после успешного завершения зависимостей, а ошибка или отмена зависимости без запуска задачи передаётся зависимому handle. Ожидающие продолжения учитываются в `PendingJobs()`, `WaitIdle()` и лимите `maxQueuedJobs`.
+- `Shutdown(ShutdownMode::Drain)` (и деструктор) завершает все принятые задачи, включая цепочки продолжений. `ShutdownMode::CancelPending` снимает ещё не начатые задачи и сообщает о них через `JobCancelledError` в `Wait()` или `ParallelFor()`. После остановки `Submit()`/`SubmitAfter()` возвращают невалидный handle, а `ParallelFor()` выбрасывает `JobCancelledError`. `Engine::Run()` сам выгружает пул до освобождения ресурсов рендерера.
+- `PendingJobs()` и `WorkerCount()` подходят для телеметрии и профилировщика. Краживание работы и очереди не требуют аллокаций на исполнение задачи: узел очереди и состояние handle выделяются один раз при постановке. Постановка из нескольких потоков использует shared lock, а фрагменты `ParallelFor` не создают отдельный `std::function` на чанк; пробуждение воркеров пропускается, если никто не спит.
 
 ## Память и арена кадра
 

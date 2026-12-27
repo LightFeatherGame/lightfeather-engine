@@ -47,7 +47,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         g_activeEngine->HandleMessage(hwnd, msg, wParam, lParam);
     }
     if (msg == WM_XBUTTONDOWN || msg == WM_XBUTTONUP) return TRUE;
-    return DefWindowProc(hwnd, msg, wParam, lParam);
+    // The window class and CreateWindowExW are Unicode; using the generic
+    // DefWindowProc macro in a non-UNICODE build (DefWindowProcA) makes the
+    // default WM_SETTEXT handling reinterpret the wide title as ANSI and
+    // truncate it after the first character.
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
 // Both constructors take the initial client size from EngineConfig.

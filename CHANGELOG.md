@@ -4,6 +4,30 @@ All notable changes to this project are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.16.0] - 2026-12-27
+
+### Added
+- CMake now defines `NOMINMAX` and `WIN32_LEAN_AND_MEAN` for MSVC builds.
+- `JobSystem::SubmitAfter()` for dependency-ordered jobs: single dependency, multi-dependency (`std::vector` / `initializer_list`) and `WhenAll()` join helper; errors and cancellation propagate to dependent handles without running the task.
+- `JobSystem::ParallelForAsync()`: asynchronous chunked parallel-for returning a `JobHandle`, with exception propagation and cancellation reporting.
+- Waiting continuations now participate in `PendingJobs()`, `WaitIdle()` and `maxQueuedJobs` backpressure.
+- Expanded job-system checks covering continuations, drain/backpressure, multi-dependency joins, async parallel-for guarantees/cancellation and a 5000-job failure-chain stress test.
+
+### Changed
+- Worker pool submissions use a shared dispatch lock, allowing concurrent producer threads to enqueue without serializing on one mutex.
+- `ParallelFor` / `ParallelForAsync` chunks no longer allocate a `std::function` per chunk; the callback lives once in the batch and chunks carry range fields directly.
+- Idle worker wakeups are skipped when no worker is sleeping; continuation completion uses a trampoline so long chains do not consume stack proportional to their length.
+- Engine version/CMake updated to 1.16.0.
+
+### Fixed
+- `Shutdown(Drain)` and the destructor now drain accepted continuation jobs instead of cancelling them.
+- `ParallelForAsync` no longer races on its completion handle while workers are finishing and always schedules chunks on workers when the pool has workers.
+- Cancelled async parallel-for handles now report `IsCancelled() == true` and throw `JobCancelledError` from `Wait()`.
+- Allocation failures in task enqueueing no longer leak pending-job counts; batch errors are fully published before the last chunk completes the batch.
+- Queue storage is no longer freed while external waiters may still observe it after `Shutdown()`.
+- The engine window procedure now uses `DefWindowProcW`; previously the generic `DefWindowProc` macro resolved to the ANSI variant in non-UNICODE builds and truncated wide window titles to their first character.
+- Existing Windows tests no longer use `small` as a local variable name, which collided with the Win32 `small` macro under MSVC.
+
 ## [1.15.0] - 2026-12-26
 
 ### Added

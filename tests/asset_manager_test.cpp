@@ -562,10 +562,10 @@ void TestShutdownAndTelemetry(const fs::path& root) {
         AssetConfig config = TestConfig();
         config.maxConcurrentLoads = 1;
         AssetManager assets(jobs, nullptr, nullptr, config);
-        const Bytes small = MakeBytes("telemetry");
+        const Bytes smallPayload = MakeBytes("telemetry");
         for (int i = 0; i < 24; ++i) {
             const fs::path path = root / ("telemetry-" + std::to_string(i) + ".bin");
-            WriteFile(path, small);
+            WriteFile(path, smallPayload);
             assets.Load(AssetType::Bytes, path.generic_string());
         }
         bool limitHeld = true;

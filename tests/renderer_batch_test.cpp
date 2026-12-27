@@ -175,10 +175,10 @@ int main() {
     ok = CheckPixel(grown, 16 + ((kGrow - 1) % 65) * 2.0f + 4, 10 + ((kGrow - 1) / 65) * 5.0f, 0, 0, 0, "batch preserves trailing area") && ok;
     begin(black);
     renderer.DrawRect(8, 8, 4, 4, green);
-    Pixels small = readAndPresent();
+    Pixels reusedFrame = readAndPresent();
     ok = CheckCounts(renderer, 1, 2, 0, 0, "buffer reused after overflow") && ok;
-    ok = CheckPixel(small, 9, 9, 0, 255, 0, "reused buffer quad") && ok;
-    ok = CheckPixel(small, 21, 21, 0, 0, 0, "reused buffer has no old frame data") && ok;
+    ok = CheckPixel(reusedFrame, 9, 9, 0, 255, 0, "reused buffer quad") && ok;
+    ok = CheckPixel(reusedFrame, 21, 21, 0, 0, 0, "reused buffer has no old frame data") && ok;
     // 3. A single DrawTexturedRects call larger than the current capacity grows
     // once, writes all quads, and does not need another allocation on next frame.
     begin(black);
