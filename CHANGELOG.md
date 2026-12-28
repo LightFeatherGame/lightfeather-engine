@@ -4,6 +4,28 @@ All notable changes to this project are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Asset formats: WIC images (PNG/JPG/GIF/TIFF/ICO/JXR), Wavefront OBJ meshes, LFV3 3D RGBA8 volume textures and HLSL/DXBC/CSO shader assets; typed loaders `LoadBytes/LoadTexture/LoadModel/LoadMesh/LoadSound/LoadData/LoadVolumeTexture/LoadShader`, `GetVolumeTexture()` / `GetVolumeTextureHandle()` / `GetShader()`, `EncodeVolumeRGBA()` and `AssetManager::CompileShader()`.
+- `docs/ASSET_FORMATS.md`: unified reference for `AssetId` lifetime, reference counting and binary container layouts (LFRG/LFMH/LFV3/LFBP).
+- `DebugOverlay` (`include/lightfeather_debug_overlay.h`): reusable lightfeather-ui HUD with FPS, latency, renderer, job-system and asset telemetry, custom lines and F3 toggle.
+- `examples/minimal_3d/main.cpp`: minimal playable 3D scene using the asset manager, 3D renderer and `DebugOverlay`, plus the `lightfeather_minimal_3d_smoke` CTest check (`LIGHTFEATHER_ENGINE_BUILD_EXAMPLES`, ON by default).
+- `World` / ECS gameplay foundation (`include/lightfeather_scene.h`, `src/lightfeather_scene.cpp`): generation-checked `EntityId`, transform hierarchy, dense typed `ComponentPool<T>`, ordered systems, `ParallelForEach` via `JobSystem`, `SceneCamera` + `CameraController`, `MeshRenderable` + `DrawWorld3D()` and the `lightfeather_scene` CTest check.
+- Gameplay systems (`include/lightfeather_gameplay.h`, `src/lightfeather_gameplay.cpp`): `VelocityComponent`, `AABBCollider`, `PhysicsSystem` (minimum-axis resolution + triggers), `NavigationGrid` and `NavigationSystem` built on `lightfeather-pathfinding` (now linked into `lightfeather_engine`), plus `lightfeather_gameplay` CTest check.
+- Content pipeline (`include/lightfeather_asset_bundle.h`, `src/lightfeather_asset_bundle.cpp`, `tools/pack/main.cpp`): LFBP v1 bundles with CRC32C-checked entry table and payloads, manifest-driven builds, LFRG/LFMH/LFV3 converters, `lightfeather_pack` CLI (`build`/`verify`/`extract`/`convert`, `LIGHTFEATHER_ENGINE_BUILD_TOOLS`), shared runtime decoder helpers on `AssetManager`, and `lightfeather_asset_bundle` CTest check.
+- Scaling/platform: `World::Reserve()` / `ComponentPool<T>::Reserve()` for large scenes, `lightfeather_physics_bench`, a 1024-collider sweep-and-prune scaling test, `run_tests.bat` multi-config support (`CMAKE_BUILD_CONFIG`), and a MinGW + MSVC CI build/test matrix.
+- `.gitignore`: ignore generated `/assets/` texture output and Python caches; `.gitattributes`: LF line endings for `assets/**/*.obj`.
+
+### Changed
+- `PhysicsSystem::Step()` now uses a sort-and-sweep X broadphase instead of checking every collider pair.
+- Engine loop calls `AssetManager::Poll()` before game `Update()` and registers raw mouse input for relative-mouse mode.
+- README asset section documents the current formats and API; `CMakeLists.txt` no longer references absent bundled games.
+
+### Fixed
+- Mesh decoder dispatch no longer falls back to OBJ on binary LFMH validation errors, preserving exact CRC/index/size/magic error messages.
+- Relative mouse now uses client coordinates for recentering/clipping and raw deltas when available (`deps/lightfeather-input`).
+
 ## [1.16.0] - 2026-12-27
 
 ### Added

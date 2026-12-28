@@ -139,6 +139,34 @@ void TestNavigationSystem() {
     Check(!nav.Plan(world, agent, GridPos{ 2, 2 }), "Plan rejects an unreachable goal");
 }
 
+void TestLargeColliderWorld() {
+    constexpr int kCount = 1024;
+    World world;
+    world.Reserve(static_cast<size_t>(kCount) + 1u);
+    std::vector<EntityId> statics;
+    statics.reserve(kCount);
+    for (int i = 0; i < kCount; ++i) {
+        const EntityId id = world.Create();
+        world.GetTransform(id)->position = Vec3{ static_cast<float>(i) * 2.0f, 0.0f, 0.0f };
+        world.Add<AABBCollider>(id, AABBCollider{ Vec3{}, Vec3{ 0.5f, 0.5f, 0.5f }, true, false });
+        statics.push_back(id);
+    }
+    const EntityId mover = world.Create();
+    world.GetTransform(mover)->position = Vec3{ 1000.3f, 0.0f, 0.0f };
+    world.Add<AABBCollider>(mover, AABBCollider{});
+
+    PhysicsSystem physics;
+    physics.Step(world, 0.016f);
+    Check(std::fabs(world.GetTransform(mover)->position.x - 1001.0f) < 1e-4f,
+          "sweep-and-prune resolves the overlapping body among 1024 static colliders");
+    bool staticsIntact = true;
+    for (int i = 0; i < kCount; ++i) {
+        if (std::fabs(world.GetTransform(statics[i])->position.x -
+                      static_cast<float>(i) * 2.0f) > 1e-5f) staticsIntact = false;
+    }
+    Check(staticsIntact, "static broadphase entries never move");
+}
+
 } // namespace
 
 int main() {
@@ -146,6 +174,7 @@ int main() {
     TestDynamicAndTriggerPairs();
     TestNavigationGrid();
     TestNavigationSystem();
+    TestLargeColliderWorld();
     std::cout << "gameplay: " << g_checks << " checks, " << g_failures << " failures\n";
     return g_failures == 0 ? 0 : 1;
 }

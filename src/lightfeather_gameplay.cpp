@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <utility>
 
 namespace lightfeather {
@@ -61,10 +62,26 @@ void PhysicsSystem::Step(World& world, float dt) {
                                  collider.isStatic, collider.trigger });
     });
 
-    for (size_t i = 0; i < entries.size(); ++i) {
-        for (size_t j = i + 1; j < entries.size(); ++j) {
-            Entry& a = entries[i];
+    // Sweep-and-prune along X: sort by min.x and only visit pairs whose X
+    // intervals can overlap. Turn O(n^2) into O(n log n + k) for spread worlds.
+    std::vector<size_t> order(entries.size());
+    std::iota(order.begin(), order.end(), size_t{ 0 });
+    std::sort(order.begin(), order.end(), [&](size_t l, size_t r) {
+        const float lx = entries[l].bounds.min.x;
+        const float rx = entries[r].bounds.min.x;
+        return lx != rx ? lx < rx : l < r;
+    });
+    std::vector<float> sweepMax(entries.size());
+    for (size_t idx : order) sweepMax[idx] = entries[idx].bounds.max.x;
+
+    for (size_t oi = 0; oi < order.size(); ++oi) {
+        const size_t i = order[oi];
+        Entry& a = entries[i];
+        sweepMax[i] = (std::max)(sweepMax[i], a.bounds.max.x);
+        for (size_t oj = oi + 1; oj < order.size(); ++oj) {
+            const size_t j = order[oj];
             Entry& b = entries[j];
+            if (b.bounds.min.x >= sweepMax[i]) break;
             const float ox = Overlap(a.bounds.min.x, a.bounds.max.x, b.bounds.min.x, b.bounds.max.x);
             if (ox <= kOverlapEpsilon) continue;
             const float oy = Overlap(a.bounds.min.y, a.bounds.max.y, b.bounds.min.y, b.bounds.max.y);
@@ -102,6 +119,7 @@ void PhysicsSystem::Step(World& world, float dt) {
                 resolve(a, -dir * overlap * 0.5f);
                 resolve(b, dir * overlap * 0.5f);
             }
+            sweepMax[i] = (std::max)(sweepMax[i], a.bounds.max.x);
         }
     }
 }

@@ -48,6 +48,12 @@ void World::RemoveChildLink(EntityId parent, EntityId child) {
     }
 }
 
+void World::Reserve(size_t entityCount) {
+    m_slots.reserve(entityCount);
+    m_free.reserve(entityCount);
+    Pool<TransformComponent>().Reserve(entityCount);
+}
+
 EntityId World::Create(EntityId parent) {
     uint32_t index = 0;
     EntityId id{};

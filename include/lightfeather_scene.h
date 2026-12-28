@@ -166,6 +166,8 @@ public:
     bool IsAlive(EntityId entity) const;
     size_t EntityCount() const noexcept { return m_aliveCount; }
     size_t SlotCapacity() const noexcept { return m_slots.size(); }
+    // Preallocates entity slots and the transform pool for large scenes.
+    void Reserve(size_t entityCount);
 
     bool SetParent(EntityId entity, EntityId parent);
     EntityId Parent(EntityId entity) const;

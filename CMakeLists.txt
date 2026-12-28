@@ -83,6 +83,9 @@ if(LIGHTFEATHER_ENGINE_BUILD_TESTS)
     target_link_libraries(lightfeather_gameplay_test PRIVATE lightfeather_engine)
     add_test(NAME lightfeather_gameplay COMMAND lightfeather_gameplay_test)
 
+    add_executable(lightfeather_physics_bench tests/physics_bench.cpp)
+    target_link_libraries(lightfeather_physics_bench PRIVATE lightfeather_engine)
+
     add_executable(lightfeather_job_system_test tests/job_system_test.cpp)
     target_link_libraries(lightfeather_job_system_test PRIVATE lightfeather_engine)
     add_test(NAME lightfeather_job_system COMMAND lightfeather_job_system_test)

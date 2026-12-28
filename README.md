@@ -27,6 +27,23 @@ git clone --recurse-submodules https://github.com/LightFeatherGame/lightfeather-
 - `include/lightfeather_assets.h`, `src/lightfeather_assets.cpp` — асинхронный менеджер ресурсов: фоновое чтение/декодирование через `JobSystem`, main-thread commit, кэш с подсчётом ссылок и LRU, горячая перезагрузка, texture/mesh/sound/DataStore-загрузчики
 - `include/lightfeather_audio.h`, `src/lightfeather_audio.cpp`, `src/lightfeather_audio_wav.cpp` — WASAPI-аудио, программный микшер, пространственный звук, шины, мастер-компрессор, лимитер и WAV-загрузчик
 - `LatencyContext` / `Engine::SetLowLatency` — маркеры кадра (input → simulation → render submit → DXGI present), статистика задержки и Reflex-подобное пейсинг-ожидание swap chain перед сэмплингом ввода. `renderSubmitMs` заканчивается перед вызовом `Present`, `presentMs` измеряет сам вызов, а `renderMs` сохраняет комбинированное значение для существующих клиентов. Настоящий NVIDIA Reflex требует закрытого SDK от NVIDIA, но использует тот же DXGI-механизм (waitable swap chain + максимальная очередь кадров 1).
+- `include/lightfeather_scene.h`, `src/lightfeather_scene.cpp` — игровая основа: `World` (сущности с проверкой поколения, иерархия трансформаций, плотные типизированные пулы компонентов, упорядоченные системы, `ParallelForEach`), `SceneCamera` / `CameraController` и мост `MeshRenderable` → `DrawWorld3D()`.
+- `include/lightfeather_gameplay.h`, `src/lightfeather_gameplay.cpp` — игровые системы: `PhysicsSystem` (AABB-коллизии, разрешение по минимальной оси, триггеры) и `NavigationSystem` + `NavigationGrid` поверх `lightfeather-pathfinding`.
+- `include/lightfeather_asset_bundle.h`, `src/lightfeather_asset_bundle.cpp`, `tools/pack/main.cpp` — пайплайн контента: бандлы LFBP, конвертеры в LFRG/LFMH/LFV3 и утилита `lightfeather_pack` (сборка по манифесту, проверка CRC32C, извлечение).
+
+## Игровая основа (World / ECS)
+
+`World` хранит сущности как пару «индекс + поколение» (`EntityId`), поэтому устаревший дескриптор никогда не указывает на переиспользованный слот. Каждая сущность имеет `TransformComponent` (позиция, Эйлеровы углы, масштаб, родитель); `WorldMatrix()` компонует матрицы от корня к листу. `Destroy()` удаляет всё поддерево и соответствующие компоненты из всех пулов.
+
+Компоненты хранятся в `ComponentPool<T>` (плотный массив + разреженная карта, удаление заменой с последним): `Add<T>` / `Emplace<T>` / `Get<T>` / `Remove<T>` / `Pool<T>().ForEach(...)`. Для больших сцен доступны `World::Reserve(count)` и `ComponentPool<T>::Reserve(capacity)` (предварительное выделение слотов, пула трансформаций и плотных массивов). Системы регистрируются через `AddSystem(name, fn)` и запускаются в порядке регистрации `RunSystems(dt)`; `ParallelForEach<T>(jobs, grain, fn)` распределяет обновление компонентов по воркерам `JobSystem` (сам `World` при этом не изменять).
+
+`SceneCamera` (/ `CameraController`) даёт перспективную камеру с WASD/QE, обзором мышью (включая относительный/raw режим `lightfeather-input`) и изменением скорости колёсиком. `MeshRenderable` связывает сущность с `AssetId` меша/текстуры, `Color` и `MaterialParams`; `DrawWorld3D(world, assets, renderer)` отрисовывает все видимые сущности между `Begin3D()` и `End3D()`. Проверка: `lightfeather_scene` (`tests/scene_test.cpp`).
+
+## Физика и навигация
+
+`PhysicsSystem::Step(world, dt)` интегрирует `VelocityComponent` в позиции `TransformComponent`, затем разрешает пересечения `AABBCollider` (с учётом масштаба сущности) сдвигом по минимальной оси проникновения и обнуляет скорость по этой оси. Broadphase — sort-and-sweep по X (`O(n log n + k)` вместо `O(n²)` по парам, раньше отсекаются непересекающиеся по X интервалы), поэтому тысячи разнесённых коллайдеров обрабатываются за доли миллисекунды (`lightfeather_physics_bench`). Статические тела (`isStatic = true`) не сдвигаются, для триггеров (`trigger = true`) вызывается `SetTriggerCallback()` без разрешения пересечения.
+
+`NavigationGrid` задаёт сетку в плоскости XZ (`SetWalkable`, `CellToWorld`, `WorldToCell`, `FindPath` через `FindPathAStarGrid`). `NavigationSystem::Plan(world, entity, goal)` строит маршрут и записывает `NavigationAgent`, а `Update(world, dt)` выставляет `VelocityComponent` к следующей точке без перелёта через неё; при `loop = true` маршрут перестраивается по достижении цели. Регистрируйте системы в порядке `navigation` → `physics`, чтобы физика интегрировала и разрешала движение в том же кадре. Проверка: `lightfeather_gameplay` (`tests/gameplay_test.cpp`).
 
 ## Планировщик задач
 
@@ -131,13 +148,41 @@ class LevelAssets final : public lightfeather::IGame {
 };
 ```
 
-- **Типы:** `Bytes`, `Texture` (LFRG, BMP и 24/32-битный TGA, включая RLE), `Mesh` (LFMH), `Sound` (WAV через аудиоподсистему) и `Data` (бинарный, текстовый или JSON `DataStore`). TGA не имеет сигнатуры, поэтому для него нужен ключ/имя файла с расширением `.tga`, `.icb` или `.vda`; LFRG и BMP определяются по сигнатуре.
+- **Типы:** `Bytes`, `Texture` (LFRG, BMP, 24/32-битный TGA включая RLE, а также PNG/JPG/GIF/TIFF через WIC), `Mesh` (LFMH и OBJ), `Sound` (WAV), `Data` (бинарный/текстовый/JSON `DataStore`), `VolumeTexture` (3D RGBA8, LFV3), `Shader` (HLSL-исходник или DXBC/CSO). TGA не имеет сигнатуры, поэтому для него нужен путь с расширением `.tga`/`.icb`/`.vda`; LFRG/BMP определяются по сигнатуре, WIC-форматы — по декодеру.
 
-- **Кэш и ссылки:** первая загрузка и каждый cache hit владеют одной ссылкой. `Release()` освобождает её, а завершённая запись без ссылок остаётся в кэше до `UnloadUnused()` или LRU-вытеснения. `AssetConfig::maxCacheBytes` ограничивает байты `Bytes`/`Data`, `maxFileBytes` защищает от слишком больших файлов, `maxConcurrentLoads` ограничивает число одновременных фоновых задач. Занятые ссылками записи не вытесняются и могут временно превышать бюджет. GPU-текстуры и меши остаются во владении `Renderer` до его `Shutdown()`; звуковые банки освобождаются при вытеснении.
+- **Кэш и ссылки:** первая загрузка и каждый cache hit владеют одной ссылкой. `Release()` освобождает её, а завершённая запись без ссылок остаётся в кэше до `UnloadUnused()` или LRU-вытеснения. `AssetConfig::maxCacheBytes` ограничивает байты `Bytes`/`Data`, `maxFileBytes` защищает от слишком больших файлов, `maxConcurrentLoads` ограничивает число одновременных фоновых задач. Занятые ссылками записи не вытесняются и могут временно превышать бюджет. GPU-текстуры, меши и volume-текстуры остаются во владении `Renderer` до его `Shutdown()`; звуковые банки освобождаются при вытеснении.
 
-- **Состояние и ошибки:** `State()`, `Info()`, `LastError()`, `Stats()` и типизированные getter-ы потокобезопасны относительно фонового декодирования. `WaitUntil()` и `LoadBlocking()` подходят для экранов загрузки и тестов. `Reload()` перечитывает файл под тем же `AssetId`, при ошибке запись становится `Failed` без старых данных, а следующая успешная перезагрузка восстанавливает её. Память, зарегистрированная через `LoadMemory()`, не перезагружается.
+- **Состояние и ошибки:** `State()`, `Info()`, `LastError()`, `Stats()` и типизированные getter-ы потокобезопасны относительно фонового декодирования. `WaitUntil()`/`LoadBlocking()` подходят для экранов загрузки и тестов. `Reload()` перечитывает файл под тем же `AssetId` (при ошибке запись становится `Failed` без старых данных; следующая успешная перезагрузка восстанавливает её). Память, зарегистрированная через `LoadMemory()`, не перезагружается.
 
-- **Форматы:** LFRG и LFMH хранят little-endian заголовок; меши проверяют CRC32C, размеры и границы индексов. `EncodeTextureRGBA()` и `EncodeMesh()` создают корректные буферы для инструментов и тестов. `lightfeather_asset_manager_test` покрывает 190 проверок фоновой загрузки, callback-ов, ссылок, LRU, ошибок, reload, декодеров всех типов, звука и shutdown.
+- **Форматы и API:** LFRG/LFMH/LFV3 — little-endian контейнеры с проверкой размеров/границ (и CRC32C для мешей). `EncodeTextureRGBA()`, `EncodeMesh()`, `EncodeVolumeRGBA()` создают валидные payload-ы для инструментов/тестов; `DecodeTextureImage()`, `DecodeObj()`, `DecodeMeshData()`, `DecodeVolumeImage()` используют те же декодеры, что и `Load()`. Удобные загрузчики: `LoadBytes/LoadTexture/LoadModel(LoadMesh)/LoadSound/LoadData/LoadVolumeTexture/LoadShader`; `AssetManager::CompileShader()` компилирует HLSL-исходник из `ShaderData`. Подробная спецификация дескрипторов и форматов (включая LFBP): [docs/ASSET_FORMATS.md](docs/ASSET_FORMATS.md). `lightfeather_asset_manager_test` покрывает загрузку/декодирование, callback-ы, ссылки, LRU, ошибки, reload, звук и shutdown.
+
+## Пайплайн контента (LFBP)
+
+`include/lightfeather_asset_bundle.h` / `src/lightfeather_asset_bundle.cpp` упаковывают ассеты в контейнер **LFBP v1** (заголовок + CRC32C-таблица `(type, key, offset, size, crc32c)` + сырые payload-ы). Payload-ы остаются в родных форматах `AssetManager` (LFRG, LFMH, LFV3, WAV, DataStore, HLSL, байты), поэтому после `DecodeBundle()` их можно передавать напрямую в `LoadMemory()` без повторного кодирования.
+
+Манифест — строки `ключ | тип | исходник [| конвертер]` (комментарии `#` и пустые строки игнорируются), пути исходников — относительно каталога манифеста:
+
+```text
+# пример манифеста
+checker | texture | raw/checker.rgba | rgba2d 64 64
+cube    | mesh    | raw/cube.obj     | obj
+swatch  | texture | raw/swatch.png   | image
+fog     | volume  | raw/fog.rgba     | rgba3d 16 16 8
+notes   | bytes   | raw/notes.txt
+```
+
+Конвертеры: `obj` (OBJ → LFMH), `image` (PNG/JPG/BMP/TGA/WIC → LFRG), `rgba2d W H` (сырые RGBA8 → LFRG), `rgba3d W H D` (сырые воксели → LFV3); без конвертера файл копируется как есть. Типы: `bytes`, `texture`, `mesh`, `sound`, `data`, `volume`, `shader`.
+
+Утилита `lightfeather_pack` (собирается по умолчанию, `LIGHTFEATHER_ENGINE_BUILD_TOOLS=ON`):
+
+```powershell
+lightfeather_pack build manifest.txt scene.lfbp
+lightfeather_pack verify scene.lfbp
+lightfeather_pack extract scene.lfbp out_dir
+lightfeather_pack convert raw/swatch.png swatch.lfrg image
+```
+
+Проверка формата, конвертеров и обработки повреждённых бандлов: `lightfeather_asset_bundle` (`tests/asset_bundle_test.cpp`).
 
 ## Звук и микшер
 
@@ -201,11 +246,22 @@ class SoundExample final : public lightfeather::IGame {
 - `TryGetAudio()`, `TryGetJobSystem()`, `TryGetAssets()` возвращают `nullptr`, если подсистема ещё не создавалась (в отличие от ленивых `Get*()`/`Jobs()`/`Assets()`).
 - `JobSystem::IsIdle()` сообщает, что очередь и выполняемые задачи пусты.
 
+## Минимальная 3D-сцена и отладочный HUD
+
+`examples/minimal_3d/main.cpp` — минимальная запускаемая сцена на публичном API движка: процедурные LFRG-текстура и LFMH-куб загружаются через `AssetManager::LoadMemory()`, затем рендерятся 3D-проход с направленным и точечным светом (три экземпляра меша), 2D-квадрат с текстурой и HUD телеметрии. Управление: `Esc` — выход, `F3` — показать/скрыть HUD. Флаг `--smoke` завершает работу автоматически примерно через 90 кадров и зарегистрирован в CTest как `lightfeather_minimal_3d_smoke`.
+
+`include/lightfeather_debug_overlay.h` (`DebugOverlay`) — переиспользуемый HUD поверх `lightfeather-ui` (`RendererCanvas` + шрифт DirectWrite): FPS, время кадра/CPU/задержки, счётчики рендерера, воркеры и очередь `JobSystem`, статистика `AssetManager` и пользовательские строки. Создавайте его в `IGame::Initialize()`, вызывайте `Update(input)` в `IGame::Update()` и `Render()` в конце `IGame::Render()`. По умолчанию видимость переключает `F3` (`kDefaultToggleKey`, можно заменить или отключить, передав `0`). Пример использует `World`, `SceneCamera`, `CameraController`, `DrawWorld3D()`, `PhysicsSystem` и `NavigationSystem` (спутник обходит препятствие по A*): `Esc` — выход, левая кнопка мыши — захват мыши, `WASD`/`Q`/`E` — перемещение камеры, колёсико — скорость, `F3` — HUD.
+
 ## Сборка (CMake)
 ```powershell
-cmake -S . -B build -G "MinGW Makefiles"
+cmake -S . -B build -G "MinGW Makefiles" -DLIGHTFEATHER_ENGINE_BUILD_TESTS=ON
 cmake --build build
+ctest --test-dir build --output-on-failure
 ```
+
+Примеры (`LIGHTFEATHER_ENGINE_BUILD_EXAMPLES=ON`) и инструменты (`LIGHTFEATHER_ENGINE_BUILD_TOOLS=ON`) собираются по умолчанию, интеграционные тесты — через `LIGHTFEATHER_ENGINE_BUILD_TESTS=ON` (вместе с бенчмарками, включая `lightfeather_physics_bench`). Готовый пример запускается как `lightfeather_minimal_3d` (или `./lightfeather_minimal_3d` в MinGW).
+
+Для локальной проверки всех конфигураций есть `run_tests.bat` (поддерживает `CMAKE_GENERATOR`, `CMAKE_BUILD_CONFIG`, `CMAKE_CONFIGURE_ARGS`, `CMAKE_BUILD_ARGS`, `CTEST_ARGS`); CI (.github/workflows/build.yml) собирает и тестирует проекты в матрице **MinGW Makefiles** и **MSVC / Visual Studio 17 2022**.
 
 Использование см. в репозитории игры [LightFeatherGame/hunters-and-ducks](https://github.com/LightFeatherGame/hunters-and-ducks).
 
