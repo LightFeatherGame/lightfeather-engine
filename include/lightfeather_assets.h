@@ -202,6 +202,19 @@ public:
     // Encodes a 3D RGBA8 volume (slice-major: z, then y, then x). Returns empty on invalid input.
     static std::vector<uint8_t> EncodeVolumeRGBA(int width, int height, int depth, const void* rgba);
 
+    // Decoders shared with the content-pipeline tools (same code paths as Load()).
+    // sourceName supplies the file extension for texture format detection.
+    static bool DecodeTextureImage(const void* data, size_t size, const std::string& sourceName,
+                                   int& width, int& height, std::vector<uint8_t>& rgba,
+                                   std::string* error = nullptr);
+    static bool DecodeObj(const void* data, size_t size, std::vector<Vertex3D>& vertices,
+                          std::vector<uint32_t>& indices, std::string* error = nullptr);
+    static bool DecodeMeshData(const void* data, size_t size, const std::string& sourceName,
+                               std::vector<Vertex3D>& vertices, std::vector<uint32_t>& indices,
+                               std::string* error = nullptr);
+    static bool DecodeVolumeImage(const void* data, size_t size, VolumeTextureData& out,
+                                  std::string* error = nullptr);
+
 private:
     struct Entry;
     struct DecodedPayload;

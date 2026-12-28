@@ -23,6 +23,7 @@ add_subdirectory(deps/lightfeather-pathfinding)
 
 add_library(lightfeather_engine STATIC
     include/lightfeather_assets.h
+    include/lightfeather_asset_bundle.h
     include/lightfeather_audio.h
     include/lightfeather_debug_overlay.h
     include/lightfeather_engine.h
@@ -31,6 +32,7 @@ add_library(lightfeather_engine STATIC
     include/lightfeather_memory.h
     include/lightfeather_scene.h
     src/lightfeather_assets.cpp
+    src/lightfeather_asset_bundle.cpp
     src/lightfeather_audio.cpp
     src/lightfeather_audio_internal.h
     src/lightfeather_audio_wav.cpp
@@ -47,6 +49,13 @@ target_link_libraries(lightfeather_engine PUBLIC lightfeather_math lightfeather_
 
 option(LIGHTFEATHER_ENGINE_BUILD_TESTS "Build LightFeather Engine integration tests" OFF)
 option(LIGHTFEATHER_ENGINE_BUILD_EXAMPLES "Build LightFeather Engine examples" ON)
+option(LIGHTFEATHER_ENGINE_BUILD_TOOLS "Build LightFeather Engine content tools" ON)
+
+if(LIGHTFEATHER_ENGINE_BUILD_TOOLS)
+    add_executable(lightfeather_pack tools/pack/main.cpp)
+    target_link_libraries(lightfeather_pack PRIVATE lightfeather_engine)
+endif()
+
 if(LIGHTFEATHER_ENGINE_BUILD_EXAMPLES)
     add_executable(lightfeather_minimal_3d examples/minimal_3d/main.cpp)
     target_link_libraries(lightfeather_minimal_3d PRIVATE lightfeather_engine)
@@ -65,6 +74,10 @@ if(LIGHTFEATHER_ENGINE_BUILD_TESTS)
     add_executable(lightfeather_scene_test tests/scene_test.cpp)
     target_link_libraries(lightfeather_scene_test PRIVATE lightfeather_engine)
     add_test(NAME lightfeather_scene COMMAND lightfeather_scene_test)
+
+    add_executable(lightfeather_asset_bundle_test tests/asset_bundle_test.cpp)
+    target_link_libraries(lightfeather_asset_bundle_test PRIVATE lightfeather_engine)
+    add_test(NAME lightfeather_asset_bundle COMMAND lightfeather_asset_bundle_test)
 
     add_executable(lightfeather_gameplay_test tests/gameplay_test.cpp)
     target_link_libraries(lightfeather_gameplay_test PRIVATE lightfeather_engine)

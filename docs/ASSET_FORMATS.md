@@ -71,6 +71,17 @@
 
 Размер payload должен в точности совпадать с `width*height*depth*4`. CPU-данные (`VolumeTextureData`) являются источником истины; GPU-хендл создаётся, только если `Renderer` готов.
 
+**LFBP v1** (бандл ассетов пайплайна контента; `include/lightfeather_asset_bundle.h`, `src/lightfeather_asset_bundle.cpp`):
+| Смещение | Размер | Поле |
+| --- | --- | --- |
+| 0 | 4 | `"LFBP"` |
+| 4 | 2 | Версия = 1 |
+| 6 | 2 | `entryCount` (`uint16`) |
+| 8 | 4 | CRC32C заголовка (байты 0..7 и таблица записей, без самого поля CRC) |
+| 12 | `entryCount * (24 + keyLen)` | Таблица записей |
+
+Каждая запись (24 байта + ключ): `type` (`uint8`, значение `AssetType`), `keyLen` (`uint16`), `reserved` (1 байт = 0), `offset` (`uint64`), `payloadSize` (`uint64`), `crc32c` (`uint32`), затем `keyLen` байт ключа. За ключами следуют сырые payload-ы в том же порядке: LFRG/LFMH/LFV3 или исходные файлы (WAV, DataStore, HLSL, байты). Каждый payload проверяется собственным CRC32C; дубликаты `(type, key)` и ключи с разделителями пути отклоняются. Кодирование/декодирование: `EncodeBundle()`, `DecodeBundle()`, `Bundle::Save()` / `Bundle::Load()`.
+
 ### Текстовые и системные форматы
 
 - **OBJ**: `v`, `vt`, `vn`, `f` (`v`, `v/vt`, `v//vn`, `v/vt/vn`, отрицательные индексы), полигоны разбиваются веером на треугольники; `o`/`g`/`s`/`mtllib`/`usemtl` и неизвестные теги игнорируются. Если нормали не заданы, они вычисляются по геометрии. Выбор OBJ делается по расширению `.obj` или по характерному началу текста (`#`, `v `, `vt`, `vn`, `f `, `o `, `g `, `s `); иначе данные разбираются как LFMH.
@@ -84,5 +95,6 @@
 - Состояние: `State()`, `IsReady()`, `IsFailed()`, `IsLoading()`, `Info()`, `LastError()`, `Stats()`.
 - Управление: `Poll()`, `WaitUntil()`, `WaitAll()`, `LoadBlocking()`, `AddRef()`, `Release()`, `UnloadUnused()`, `Reload()`, `Shutdown()`.
 - Кодирование payload-ов для инструментов и тестов: `EncodeTextureRGBA()`, `EncodeMesh()`, `EncodeVolumeRGBA()`.
+- Декодеры, общие с пайплайном контента (те же пути, что и при `Load()`): `DecodeTextureImage()`, `DecodeObj()`, `DecodeMeshData()`, `DecodeVolumeImage()`.
 
-Динамические проверки декодеров и жизненного цикла содержатся в `tests/asset_manager_test.cpp`.
+Динамические проверки декодеров и жизненного цикла содержатся в `tests/asset_manager_test.cpp`; бандлы и конвертеры проверяются в `tests/asset_bundle_test.cpp`.

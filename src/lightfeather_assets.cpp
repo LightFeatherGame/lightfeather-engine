@@ -1744,4 +1744,62 @@ std::vector<uint8_t> AssetManager::EncodeMesh(const Vertex3D* vertices, int vert
     return out;
 }
 
+bool AssetManager::DecodeTextureImage(const void* data, size_t size, const std::string& sourceName,
+                                      int& width, int& height, std::vector<uint8_t>& rgba,
+                                      std::string* error) {
+    if (!data || size == 0) {
+        if (error) *error = "empty input";
+        return false;
+    }
+    std::string err;
+    const auto* begin = static_cast<const uint8_t*>(data);
+    const std::vector<uint8_t> bytes(begin, begin + size);
+    const bool ok = DecodeTexture(bytes, sourceName, width, height, rgba, err);
+    if (!ok && error) *error = std::move(err);
+    return ok;
+}
+
+bool AssetManager::DecodeObj(const void* data, size_t size, std::vector<Vertex3D>& vertices,
+                             std::vector<uint32_t>& indices, std::string* error) {
+    if (!data || size == 0) {
+        if (error) *error = "empty OBJ data";
+        return false;
+    }
+    std::string err;
+    const auto* begin = static_cast<const uint8_t*>(data);
+    const std::vector<uint8_t> bytes(begin, begin + size);
+    const bool ok = DecodeObjMesh(bytes, vertices, indices, err);
+    if (!ok && error) *error = std::move(err);
+    return ok;
+}
+
+bool AssetManager::DecodeMeshData(const void* data, size_t size, const std::string& sourceName,
+                                  std::vector<Vertex3D>& vertices, std::vector<uint32_t>& indices,
+                                  std::string* error) {
+    if (!data || size == 0) {
+        if (error) *error = "empty mesh data";
+        return false;
+    }
+    std::string err;
+    const auto* begin = static_cast<const uint8_t*>(data);
+    const std::vector<uint8_t> bytes(begin, begin + size);
+    const bool ok = DecodeMeshPayload(bytes, sourceName, vertices, indices, err);
+    if (!ok && error) *error = std::move(err);
+    return ok;
+}
+
+bool AssetManager::DecodeVolumeImage(const void* data, size_t size, VolumeTextureData& out,
+                                     std::string* error) {
+    if (!data || size == 0) {
+        if (error) *error = "empty input";
+        return false;
+    }
+    std::string err;
+    const auto* begin = static_cast<const uint8_t*>(data);
+    const std::vector<uint8_t> bytes(begin, begin + size);
+    const bool ok = DecodeVolumeTexture(bytes, out, err);
+    if (!ok && error) *error = std::move(err);
+    return ok;
+}
+
 } // namespace lightfeather
