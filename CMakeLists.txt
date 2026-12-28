@@ -28,6 +28,7 @@ add_library(lightfeather_engine STATIC
     include/lightfeather_engine.h
     include/lightfeather_jobs.h
     include/lightfeather_memory.h
+    include/lightfeather_scene.h
     src/lightfeather_assets.cpp
     src/lightfeather_audio.cpp
     src/lightfeather_audio_internal.h
@@ -36,6 +37,7 @@ add_library(lightfeather_engine STATIC
     src/lightfeather_engine.cpp
     src/lightfeather_jobs.cpp
     src/lightfeather_memory.cpp
+    src/lightfeather_scene.cpp
 )
 
 target_include_directories(lightfeather_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -52,6 +54,10 @@ if(LIGHTFEATHER_ENGINE_BUILD_TESTS)
     add_executable(lightfeather_asset_manager_test tests/asset_manager_test.cpp)
     target_link_libraries(lightfeather_asset_manager_test PRIVATE lightfeather_engine)
     add_test(NAME lightfeather_asset_manager COMMAND lightfeather_asset_manager_test)
+
+    add_executable(lightfeather_scene_test tests/scene_test.cpp)
+    target_link_libraries(lightfeather_scene_test PRIVATE lightfeather_engine)
+    add_test(NAME lightfeather_scene COMMAND lightfeather_scene_test)
 
     add_executable(lightfeather_job_system_test tests/job_system_test.cpp)
     target_link_libraries(lightfeather_job_system_test PRIVATE lightfeather_engine)
