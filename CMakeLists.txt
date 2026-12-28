@@ -26,6 +26,7 @@ add_library(lightfeather_engine STATIC
     include/lightfeather_audio.h
     include/lightfeather_debug_overlay.h
     include/lightfeather_engine.h
+    include/lightfeather_gameplay.h
     include/lightfeather_jobs.h
     include/lightfeather_memory.h
     include/lightfeather_scene.h
@@ -36,15 +37,21 @@ add_library(lightfeather_engine STATIC
     src/lightfeather_debug_overlay.cpp
     src/lightfeather_engine.cpp
     src/lightfeather_jobs.cpp
+    src/lightfeather_gameplay.cpp
     src/lightfeather_memory.cpp
     src/lightfeather_scene.cpp
 )
 
 target_include_directories(lightfeather_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(lightfeather_engine PUBLIC lightfeather_math lightfeather_input lightfeather_renderer lightfeather_data lightfeather_ui Threads::Threads ole32 uuid avrt windowscodecs)
+target_link_libraries(lightfeather_engine PUBLIC lightfeather_math lightfeather_input lightfeather_renderer lightfeather_data lightfeather_ui lightfeather_pathfinding Threads::Threads ole32 uuid avrt windowscodecs)
 
 option(LIGHTFEATHER_ENGINE_BUILD_TESTS "Build LightFeather Engine integration tests" OFF)
 option(LIGHTFEATHER_ENGINE_BUILD_EXAMPLES "Build LightFeather Engine examples" ON)
+if(LIGHTFEATHER_ENGINE_BUILD_EXAMPLES)
+    add_executable(lightfeather_minimal_3d examples/minimal_3d/main.cpp)
+    target_link_libraries(lightfeather_minimal_3d PRIVATE lightfeather_engine)
+endif()
+
 if(LIGHTFEATHER_ENGINE_BUILD_TESTS)
     enable_testing()
     add_executable(lightfeather_engine_lifecycle_test tests/engine_lifecycle_test.cpp)
@@ -58,6 +65,10 @@ if(LIGHTFEATHER_ENGINE_BUILD_TESTS)
     add_executable(lightfeather_scene_test tests/scene_test.cpp)
     target_link_libraries(lightfeather_scene_test PRIVATE lightfeather_engine)
     add_test(NAME lightfeather_scene COMMAND lightfeather_scene_test)
+
+    add_executable(lightfeather_gameplay_test tests/gameplay_test.cpp)
+    target_link_libraries(lightfeather_gameplay_test PRIVATE lightfeather_engine)
+    add_test(NAME lightfeather_gameplay COMMAND lightfeather_gameplay_test)
 
     add_executable(lightfeather_job_system_test tests/job_system_test.cpp)
     target_link_libraries(lightfeather_job_system_test PRIVATE lightfeather_engine)
@@ -94,5 +105,8 @@ if(LIGHTFEATHER_ENGINE_BUILD_TESTS)
     target_link_libraries(lightfeather_engine_texture_animation_test PRIVATE lightfeather_engine)
     add_test(NAME lightfeather_engine_texture_animation COMMAND lightfeather_engine_texture_animation_test)
 
+    if(LIGHTFEATHER_ENGINE_BUILD_EXAMPLES)
+        add_test(NAME lightfeather_minimal_3d_smoke COMMAND lightfeather_minimal_3d --smoke)
+    endif()
 
 endif()
