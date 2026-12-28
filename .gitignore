@@ -19,5 +19,12 @@
 *.pdb
 *.ilk
 
+# Generated texture assets (~500 MiB of procedural PNG/TGA output)
+/assets/
+
+# Python tooling
+__pycache__/
+*.pyc
+
 # OpenCode local
 .aiforopenide/

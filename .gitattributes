@@ -9,6 +9,7 @@
 *.lib binary
 *.exe binary
 *.obj binary
+assets/**/*.obj text eol=lf
 *.pdb binary
 *.ilk binary
 *.dat binary

@@ -828,14 +828,7 @@ bool DecodeMeshPayload(const std::vector<uint8_t>& bytes, const std::string& key
     if (IsLikelyObjMesh(bytes, key)) {
         return DecodeObjMesh(bytes, vertices, indices, error);
     }
-    // Try native LFMH first, then OBJ as fallback for unknown extensions.
-    std::string meshError;
-    if (DecodeLfmhMesh(bytes, vertices, indices, meshError)) return true;
-    std::string objError;
-    if (DecodeObjMesh(bytes, vertices, indices, objError)) return true;
-    error = meshError;
-    if (!objError.empty() && objError != meshError) error += "; OBJ: " + objError;
-    return false;
+    return DecodeLfmhMesh(bytes, vertices, indices, error);
 }
 
 } // namespace
