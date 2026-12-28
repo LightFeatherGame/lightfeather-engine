@@ -37,9 +37,31 @@ add_library(lightfeather_engine STATIC
 )
 
 target_include_directories(lightfeather_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(lightfeather_engine PUBLIC lightfeather_math lightfeather_input lightfeather_renderer lightfeather_data lightfeather_ui Threads::Threads ole32 uuid avrt)
+target_link_libraries(lightfeather_engine PUBLIC lightfeather_math lightfeather_input lightfeather_renderer lightfeather_data lightfeather_ui Threads::Threads ole32 uuid avrt windowscodecs)
 
 option(LIGHTFEATHER_ENGINE_BUILD_TESTS "Build LightFeather Engine integration tests" OFF)
+option(LIGHTFEATHER_ENGINE_BUILD_GAMES "Build bundled games" ON)
+
+if(LIGHTFEATHER_ENGINE_BUILD_GAMES)
+    add_executable(lightfeather_threadstorm
+        games/threadstorm/main.cpp
+        games/threadstorm/threadstorm_sim.h
+        games/threadstorm/threadstorm_sim.cpp
+    )
+    target_include_directories(lightfeather_threadstorm PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/games/threadstorm)
+    target_link_libraries(lightfeather_threadstorm PRIVATE lightfeather_engine)
+
+    add_executable(lightfeather_texture_hunt
+        games/texture_hunt/main.cpp
+    )
+    target_link_libraries(lightfeather_texture_hunt PRIVATE lightfeather_engine)
+
+    add_executable(lightfeather_forest_survival
+        games/forest_survival/main.cpp
+    )
+    target_link_libraries(lightfeather_forest_survival PRIVATE lightfeather_engine)
+endif()
+
 if(LIGHTFEATHER_ENGINE_BUILD_TESTS)
     enable_testing()
     add_executable(lightfeather_engine_lifecycle_test tests/engine_lifecycle_test.cpp)
@@ -84,4 +106,13 @@ if(LIGHTFEATHER_ENGINE_BUILD_TESTS)
     add_executable(lightfeather_engine_texture_animation_test tests/engine_texture_animation_test.cpp)
     target_link_libraries(lightfeather_engine_texture_animation_test PRIVATE lightfeather_engine)
     add_test(NAME lightfeather_engine_texture_animation COMMAND lightfeather_engine_texture_animation_test)
+
+    add_executable(lightfeather_threadstorm_sim_test
+        tests/threadstorm_sim_test.cpp
+        games/threadstorm/threadstorm_sim.h
+        games/threadstorm/threadstorm_sim.cpp
+    )
+    target_include_directories(lightfeather_threadstorm_sim_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/games/threadstorm)
+    target_link_libraries(lightfeather_threadstorm_sim_test PRIVATE lightfeather_engine)
+    add_test(NAME lightfeather_threadstorm_sim COMMAND lightfeather_threadstorm_sim_test)
 endif()

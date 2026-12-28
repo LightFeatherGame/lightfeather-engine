@@ -445,6 +445,63 @@ void Engine::ShutdownSubsystems() {
     m_jobs.reset();
 }
 
+bool Engine::PumpMessages() {
+    if (m_inModalLoop) return m_running && m_game != nullptr;
+
+    MSG msg = {};
+    while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        if (msg.message == WM_QUIT) {
+            Stop();
+            return false;
+        }
+        TranslateMessage(&msg);
+        DispatchMessage(&msg);
+    }
+    return m_running && m_game != nullptr;
+}
+
+float Engine::ClampFrameDelta(float rawDt) const {
+    if (rawDt < kMinDeltaSeconds) rawDt = kMinDeltaSeconds;
+    const float maxDt = (m_config.maxDeltaTime > kMinMaxDeltaSeconds) ? m_config.maxDeltaTime : kDefaultMaxDeltaSeconds;
+    if (rawDt > maxDt) rawDt = maxDt;
+    return rawDt;
+}
+
+void Engine::UpdateSimulation(float scaledDt) {
+    m_latency.SetMarker(LatencyMarker::SimulationStart);
+    const float fixedStep = m_config.fixedTimeStep;
+    if (fixedStep > 0.0f) {
+        const float step = (fixedStep < kMinFixedTimeStepSeconds) ? kMinFixedTimeStepSeconds : fixedStep;
+        const double stepD = static_cast<double>(step);
+        if (scaledDt > 0.0f) {
+            m_fixedAccumulator += static_cast<double>(scaledDt);
+        }
+
+        int steps = 0;
+        while (m_fixedAccumulator + kFixedStepEpsilon >= stepD && steps < kMaxFixedStepsPerFrame && m_running && m_game) {
+            m_deltaTime = step;
+            m_totalTime += stepD;
+            m_game->Update(step, m_input);
+            m_fixedAccumulator -= stepD;
+            ++steps;
+            if (m_game && m_game->WantsQuit()) Stop();
+            if (!m_running || !m_game) break;
+        }
+
+        if (steps == 0) {
+            m_deltaTime = 0.0f; // no simulation step consumed (e.g. timeScale == 0)
+        } else if (steps >= kMaxFixedStepsPerFrame && m_fixedAccumulator > stepD) {
+            m_fixedAccumulator = 0.0; // avoid spiral of death after stalls
+        }
+    } else {
+        m_deltaTime = scaledDt;
+        m_totalTime += static_cast<double>(scaledDt);
+        m_game->Update(m_deltaTime, m_input);
+        if (m_game && m_game->WantsQuit()) Stop();
+    }
+    m_latency.SetMarker(LatencyMarker::SimulationEnd);
+}
+
 void Engine::TickFrame() {
     if (!m_running || !m_game || m_inTick) return;
     m_inTick = true;
@@ -460,19 +517,7 @@ void Engine::TickFrame() {
     // Snapshot previous input state before dispatching this frame's messages.
     m_input.BeginFrame();
 
-    if (!m_inModalLoop) {
-        MSG msg = {};
-        while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) {
-            if (msg.message == WM_QUIT) {
-                Stop();
-                m_inTick = false;
-                return;
-            }
-            TranslateMessage(&msg);
-            DispatchMessage(&msg);
-        }
-    }
-    if (!m_running || !m_game) {
+    if (!PumpMessages()) {
         m_inTick = false;
         return;
     }
@@ -504,55 +549,21 @@ void Engine::TickFrame() {
     m_fpsAccum += dt;
     ++m_fpsFrames;
     if (m_fpsAccum >= kFpsUpdateInterval) {
-        m_fps = m_fpsFrames > 0 ? (float)m_fpsFrames / m_fpsAccum : 0.0f;
+        m_fps = m_fpsFrames > 0 ? static_cast<float>(m_fpsFrames) / m_fpsAccum : 0.0f;
         m_fpsAccum = 0.0f;
         m_fpsFrames = 0;
     }
     ++m_frameCount;
 
-    const float maxDt = m_config.maxDeltaTime > kMinMaxDeltaSeconds ? m_config.maxDeltaTime : kDefaultMaxDeltaSeconds;
-    if (dt > maxDt) dt = maxDt;
-    const float timeScale = m_config.timeScale >= 0.0f ? m_config.timeScale : 0.0f;
+    dt = ClampFrameDelta(dt);
+    const float timeScale = (m_config.timeScale >= 0.0f) ? m_config.timeScale : 0.0f;
     const float scaledDt = dt * timeScale;
 
     m_input.Tick(scaledDt);
     // Commit finished asset decodes before the game reads them this frame.
     if (m_assets) m_assets->Poll();
 
-    m_latency.SetMarker(LatencyMarker::SimulationStart);
-    const float fixedStep = m_config.fixedTimeStep;
-    if (fixedStep > 0.0f) {
-        const float step = fixedStep < kMinFixedTimeStepSeconds ? kMinFixedTimeStepSeconds : fixedStep;
-        const double stepD = static_cast<double>(step);
-        if (scaledDt > 0.0f) {
-            m_fixedAccumulator += static_cast<double>(scaledDt);
-        }
-        int steps = 0;
-        while (m_fixedAccumulator + kFixedStepEpsilon >= stepD && steps < kMaxFixedStepsPerFrame && m_running && m_game) {
-            m_deltaTime = step;
-            m_totalTime += stepD;
-            m_game->Update(step, m_input);
-            m_fixedAccumulator -= stepD;
-            ++steps;
-            if (!m_running || m_game->WantsQuit()) {
-                if (m_game->WantsQuit()) Stop();
-                break;
-            }
-        }
-        if (steps == 0) {
-            // No simulation step consumed this frame (e.g. timeScale == 0).
-            m_deltaTime = 0.0f;
-        } else if (steps >= kMaxFixedStepsPerFrame && m_fixedAccumulator > stepD) {
-            // Avoid spiral of death after stalls.
-            m_fixedAccumulator = 0.0;
-        }
-    } else {
-        m_deltaTime = scaledDt;
-        m_totalTime += static_cast<double>(scaledDt);
-        m_game->Update(m_deltaTime, m_input);
-        if (m_game->WantsQuit()) Stop();
-    }
-    m_latency.SetMarker(LatencyMarker::SimulationEnd);
+    UpdateSimulation(scaledDt);
 
     if (!m_running) {
         m_inTick = false;

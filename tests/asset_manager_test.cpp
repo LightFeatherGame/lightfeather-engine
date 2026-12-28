@@ -525,6 +525,108 @@ void TestSounds(const fs::path& root) {
     }
 }
 
+void TestObjModelAndWicTextures(const fs::path& root) {
+    JobSystem jobs(JobSystemConfig{ 2, 0 });
+    AssetManager assets(jobs, nullptr, nullptr, TestConfig());
+
+    // OBJ model loading (positions + normals + uvs + faces, including quad fan triangulation).
+    const std::string obj =
+        "# lightfeather obj test\n"
+        "o quad\n"
+        "v -1 0 -1\n"
+        "v  1 0 -1\n"
+        "v  1 0  1\n"
+        "v -1 0  1\n"
+        "vt 0 0\n"
+        "vt 1 0\n"
+        "vt 1 1\n"
+        "vt 0 1\n"
+        "vn 0 1 0\n"
+        "f 1/1/1 2/2/1 3/3/1 4/4/1\n";
+    const fs::path objPath = root / "models" / "quad.obj";
+    WriteFile(objPath, MakeBytes(obj));
+    const AssetId model = assets.Load(AssetType::Mesh, objPath.generic_string());
+    Check(!assets.WaitUntil(model) && assets.LastError(model) == "renderer is not initialized",
+          "OBJ model decodes and waits for renderer commit");
+    Check(assets.GetMesh(model) == Renderer::InvalidMesh, "decoded OBJ has no renderer handle without renderer");
+
+    // Invalid OBJ should fail during decode (not at renderer commit).
+    const fs::path badObj = root / "models" / "bad.obj";
+    WriteFile(badObj, MakeBytes("v 1 2\nf 1 2 3\n"));
+    const AssetId badModel = assets.Load(AssetType::Mesh, badObj.generic_string());
+    Check(!assets.WaitUntil(badModel) && assets.IsFailed(badModel), "invalid OBJ fails");
+    Check(assets.LastError(badModel).find("renderer is not initialized") == std::string::npos,
+          "invalid OBJ fails at decode, not renderer commit");
+
+    // OBJ without normals/uvs should still decode (normals generated).
+    const std::string objNoNormals =
+        "v 0 0 0\n"
+        "v 1 0 0\n"
+        "v 0 1 0\n"
+        "f 1 2 3\n";
+    const fs::path noNormPath = root / "models" / "tri.obj";
+    WriteFile(noNormPath, MakeBytes(objNoNormals));
+    const AssetId tri = assets.Load(AssetType::Mesh, noNormPath.generic_string());
+    Check(!assets.WaitUntil(tri) && assets.LastError(tri) == "renderer is not initialized",
+          "OBJ without normals/uvs decodes (normals generated)");
+
+    // Negative indices and v//vn form.
+    const std::string objNegative =
+        "v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 1\nf -3//-1 -2//-1 -1//-1\n";
+    const AssetId neg = assets.LoadMemory(AssetType::Mesh, "neg.obj", MakeBytes(objNegative));
+    Check(!assets.WaitUntil(neg) && assets.LastError(neg) == "renderer is not initialized",
+          "OBJ negative indices and v//vn decode");
+
+    // WIC texture path: BMP content with .png extension is decoded via WIC/content sniff.
+    const fs::path bmpAsPng = root / "textures" / "probe.png";
+    WriteFile(bmpAsPng, MakeBmp24());
+    const AssetId wicTex = assets.Load(AssetType::Texture, bmpAsPng.generic_string());
+    Check(!assets.WaitUntil(wicTex) && assets.LastError(wicTex) == "renderer is not initialized",
+          "WIC texture decode path decodes image content");
+
+    const fs::path jpgNamed = root / "textures" / "probe.jpg";
+    WriteFile(jpgNamed, MakeBmp24());
+    const AssetId jpgTex = assets.Load(AssetType::Texture, jpgNamed.generic_string());
+    Check(!assets.WaitUntil(jpgTex) && assets.LastError(jpgTex) == "renderer is not initialized",
+          "jpg-named BMP content decodes via WIC/fallback");
+}
+
+void TestVolumeTextures(const fs::path& root) {
+    (void)root;
+    JobSystem jobs(JobSystemConfig{ 2, 0 });
+    AssetManager assets(jobs, nullptr, nullptr, TestConfig());
+
+    const uint8_t voxels[2 * 2 * 2 * 4] = {
+        255, 0, 0, 255,  0, 255, 0, 255,
+        0, 0, 255, 255,  255, 255, 255, 255,
+        10, 20, 30, 255, 40, 50, 60, 255,
+        70, 80, 90, 255, 100, 110, 120, 255,
+    };
+    const Bytes encoded = AssetManager::EncodeVolumeRGBA(2, 2, 2, voxels);
+    Check(encoded.size() == 20 + sizeof(voxels), "LFV3 encoder writes header + RGBA payload");
+    Check(AssetManager::EncodeVolumeRGBA(0, 2, 2, voxels).empty(), "LFV3 rejects invalid dimensions");
+    Check(AssetManager::EncodeVolumeRGBA(2, 2, 2, nullptr).empty(), "LFV3 rejects null pixels");
+
+    const AssetId vol = assets.LoadMemory(AssetType::VolumeTexture, "fog.lfv3", encoded);
+    Check(assets.WaitUntil(vol) && assets.IsReady(vol), "volume texture loads");
+    const VolumeTextureData* data = assets.GetVolumeTexture(vol);
+    Check(data && data->width == 2 && data->height == 2 && data->depth == 2, "volume texture dimensions");
+    Check(data && data->rgba.size() == sizeof(voxels) && data->rgba[0] == 255 && data->rgba[5] == 255,
+          "volume texture payload is preserved");
+
+    Bytes bad = encoded;
+    bad[0] ^= 0xFF;
+    const AssetId badMagic = assets.LoadMemory(AssetType::VolumeTexture, "bad.lfv3", bad);
+    Check(!assets.WaitUntil(badMagic) && assets.LastError(badMagic).find("magic") != std::string::npos,
+          "volume texture magic is validated");
+
+    Bytes truncated = encoded;
+    truncated.pop_back();
+    const AssetId badSize = assets.LoadMemory(AssetType::VolumeTexture, "short.lfv3", truncated);
+    Check(!assets.WaitUntil(badSize) && assets.LastError(badSize).find("payload size") != std::string::npos,
+          "volume texture payload size is validated");
+}
+
 void TestShutdownAndTelemetry(const fs::path& root) {
     std::vector<std::string> paths;
     const Bytes oneMiB(1024u * 1024u, 0x5A);
@@ -601,6 +703,8 @@ int main() {
     TestLruAndBudget(root);
     TestReload(root);
     TestTexturesAndMeshes(root);
+    TestObjModelAndWicTextures(root);
+    TestVolumeTextures(root);
     TestSounds(root);
     TestShutdownAndTelemetry(root);
 

@@ -1,25 +1,34 @@
 #include "lightfeather_assets.h"
 #include "lightfeather_engine.h"
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <cstring>
 #include <exception>
 #include <limits>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 #include <utility>
+#include <vector>
 #include <windows.h>
+#include <wincodec.h>
+#include <wrl/client.h>
 
 namespace lightfeather {
 namespace {
 
-static_assert(sizeof(Vertex3D) == 10 * sizeof(float), "Vertex3D must be tightly packed");
+static_assert(sizeof(Vertex3D) == 12 * sizeof(float), "Vertex3D must be tightly packed");
 
 constexpr uint32_t kMeshMagic = 0x47484D4Cu; // "LFMH" little-endian
 constexpr uint16_t kMeshVersion = 1;
 constexpr uint32_t kRgbaMagic = 0x47524C4Cu; // "LFRG" little-endian
+constexpr uint32_t kVolumeMagic = 0x3356464Cu; // "LFV3" little-endian
 constexpr size_t kRgbaHeaderBytes = 12;
 constexpr size_t kMeshHeaderBytes = 20;
+constexpr size_t kVolumeHeaderBytes = 20; // magic + width + height + depth + reserved
 constexpr int kMaxTextureDimension = 16384;
+constexpr int kMaxVolumeDimension = 1024;
 
 bool IsValidType(AssetType type) {
     return static_cast<unsigned int>(type) < static_cast<unsigned int>(AssetType::Count);
@@ -333,6 +342,150 @@ bool DecodeBmp(const std::vector<uint8_t>& bytes, int& width, int& height,
     return true;
 }
 
+struct ComInitScope {
+    HRESULT hr = E_FAIL;
+    bool shouldUninit = false;
+    ComInitScope() {
+        hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        shouldUninit = SUCCEEDED(hr);
+        if (hr == RPC_E_CHANGED_MODE) {
+            // Thread was already initialized with a different model; COM calls may still work.
+            shouldUninit = false;
+            hr = S_OK;
+        }
+    }
+    ~ComInitScope() {
+        if (shouldUninit) CoUninitialize();
+    }
+};
+
+bool DecodeWicImage(const std::vector<uint8_t>& bytes, int& width, int& height,
+                    std::vector<uint8_t>& rgba, std::string& error) {
+    if (bytes.empty()) {
+        error = "empty image data";
+        return false;
+    }
+    ComInitScope com;
+    if (FAILED(com.hr)) {
+        error = "COM initialization failed for WIC image decode";
+        return false;
+    }
+
+    Microsoft::WRL::ComPtr<IWICImagingFactory> factory;
+    HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                  IID_PPV_ARGS(&factory));
+    if (FAILED(hr) || !factory) {
+        error = "WIC imaging factory is unavailable";
+        return false;
+    }
+
+    Microsoft::WRL::ComPtr<IWICStream> stream;
+    hr = factory->CreateStream(&stream);
+    if (FAILED(hr) || !stream) {
+        error = "failed to create WIC stream";
+        return false;
+    }
+    hr = stream->InitializeFromMemory(const_cast<BYTE*>(reinterpret_cast<const BYTE*>(bytes.data())),
+                                      static_cast<DWORD>(bytes.size()));
+    if (FAILED(hr)) {
+        error = "failed to initialize WIC stream from memory";
+        return false;
+    }
+
+    Microsoft::WRL::ComPtr<IWICBitmapDecoder> decoder;
+    hr = factory->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &decoder);
+    if (FAILED(hr) || !decoder) {
+        error = "WIC could not decode image (unsupported or corrupt format)";
+        return false;
+    }
+
+    Microsoft::WRL::ComPtr<IWICBitmapFrameDecode> frame;
+    hr = decoder->GetFrame(0, &frame);
+    if (FAILED(hr) || !frame) {
+        error = "WIC image has no decodable frame";
+        return false;
+    }
+
+    UINT w = 0, h = 0;
+    hr = frame->GetSize(&w, &h);
+    if (FAILED(hr) || w == 0 || h == 0 || w > static_cast<UINT>(kMaxTextureDimension) ||
+        h > static_cast<UINT>(kMaxTextureDimension)) {
+        error = "invalid image dimensions";
+        return false;
+    }
+
+    Microsoft::WRL::ComPtr<IWICFormatConverter> converter;
+    hr = factory->CreateFormatConverter(&converter);
+    if (FAILED(hr) || !converter) {
+        error = "failed to create WIC format converter";
+        return false;
+    }
+    hr = converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone,
+                               nullptr, 0.0, WICBitmapPaletteTypeCustom);
+    if (FAILED(hr)) {
+        error = "failed to convert image to RGBA8";
+        return false;
+    }
+
+    rgba.assign(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u, 0);
+    hr = converter->CopyPixels(nullptr, static_cast<UINT>(w * 4u), static_cast<UINT>(rgba.size()), rgba.data());
+    if (FAILED(hr)) {
+        rgba.clear();
+        error = "failed to read image pixels";
+        return false;
+    }
+    width = static_cast<int>(w);
+    height = static_cast<int>(h);
+    return true;
+}
+
+bool IsLikelyWicTextureExtension(const std::string& ext) {
+    return ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "jpe" || ext == "jfif" ||
+           ext == "bmp" || ext == "gif" || ext == "tif" || ext == "tiff" || ext == "ico" ||
+           ext == "wdp" || ext == "hdp" || ext == "jxr";
+}
+
+bool DecodeVolumeTexture(const std::vector<uint8_t>& bytes, VolumeTextureData& out, std::string& error) {
+    if (bytes.size() < kVolumeHeaderBytes) {
+        error = "truncated LFV3 header";
+        return false;
+    }
+    if (ReadU32(bytes.data()) != kVolumeMagic) {
+        error = "invalid volume texture magic (expected LFV3)";
+        return false;
+    }
+    const int32_t width = ReadI32(bytes.data() + 4);
+    const int32_t height = ReadI32(bytes.data() + 8);
+    const int32_t depth = ReadI32(bytes.data() + 12);
+    // bytes[16..19] reserved (format/version flags), must be 0 for now.
+    const uint32_t reserved = ReadU32(bytes.data() + 16);
+    if (width <= 0 || height <= 0 || depth <= 0 ||
+        width > kMaxVolumeDimension || height > kMaxVolumeDimension || depth > kMaxVolumeDimension) {
+        error = "invalid LFV3 dimensions";
+        return false;
+    }
+    if (reserved != 0) {
+        error = "unsupported LFV3 flags";
+        return false;
+    }
+    const size_t voxelCount = static_cast<size_t>(width) * static_cast<size_t>(height) * static_cast<size_t>(depth);
+    if (voxelCount > (std::numeric_limits<size_t>::max)() / 4u) {
+        error = "LFV3 volume is too large";
+        return false;
+    }
+    const size_t payload = voxelCount * 4u;
+    if (bytes.size() - kVolumeHeaderBytes != payload) {
+        error = "LFV3 payload size mismatch";
+        return false;
+    }
+    out.width = width;
+    out.height = height;
+    out.depth = depth;
+    out.rgba.assign(bytes.begin() + static_cast<std::ptrdiff_t>(kVolumeHeaderBytes),
+                    bytes.begin() + static_cast<std::ptrdiff_t>(kVolumeHeaderBytes + payload));
+    return true;
+}
+
 bool DecodeTexture(const std::vector<uint8_t>& bytes, const std::string& key,
                    int& width, int& height, std::vector<uint8_t>& rgba, std::string& error) {
     if (HasRgbaMagic(bytes)) return DecodeRawRgba(bytes, width, height, rgba, error);
@@ -340,24 +493,289 @@ bool DecodeTexture(const std::vector<uint8_t>& bytes, const std::string& key,
         return DecodeBmp(bytes, width, height, rgba, error);
     }
     const std::string ext = Extension(key);
-    if (ext == "bmp") return DecodeBmp(bytes, width, height, rgba, error);
     if (ext == "tga" || ext == "icb" || ext == "vda") {
         return DecodeTga(bytes, width, height, rgba, error);
     }
-    error = "unsupported texture format (expected LFRG, TGA or BMP)";
+    if (ext == "bmp") return DecodeBmp(bytes, width, height, rgba, error);
+
+    if (IsLikelyWicTextureExtension(ext)) {
+        std::string wicError;
+        if (DecodeWicImage(bytes, width, height, rgba, wicError)) return true;
+        // Fall back to built-in decoders for formats we also support.
+        std::string fallbackError;
+        if (DecodeBmp(bytes, width, height, rgba, fallbackError)) return true;
+        error = wicError;
+        return false;
+    }
+
+    // Unknown extension: try native decoders first, then WIC.
+    std::string bmpError;
+    if (DecodeBmp(bytes, width, height, rgba, bmpError)) return true;
+    std::string tgaError;
+    if (ext.empty() && DecodeTga(bytes, width, height, rgba, tgaError)) return true;
+
+    std::string wicError;
+    if (DecodeWicImage(bytes, width, height, rgba, wicError)) return true;
+
+    error = "unsupported texture format (expected LFRG, TGA, BMP, PNG, JPG, TIFF, GIF)";
+    if (!wicError.empty()) error += ": " + wicError;
     return false;
 }
 
 // --- Mesh codec ---
 
-bool DecodeMesh(const std::vector<uint8_t>& bytes, std::vector<Vertex3D>& vertices,
-                std::vector<uint32_t>& indices, std::string& error) {
-    if (bytes.size() < kMeshHeaderBytes) {
-        error = "truncated LFMH header";
+struct ObjIndex {
+    int v = 0;
+    int vt = 0;
+    int vn = 0;
+};
+
+static bool ParseObjInt(const std::string& s, int& out) {
+    if (s.empty()) return false;
+    char* end = nullptr;
+    long value = std::strtol(s.c_str(), &end, 10);
+    if (!end || *end != '\0') return false;
+    out = static_cast<int>(value);
+    return true;
+}
+
+static bool ParseObjFloat(const std::string& s, float& out) {
+    if (s.empty()) return false;
+    char* end = nullptr;
+    out = std::strtof(s.c_str(), &end);
+    return end && *end == '\0';
+}
+
+static ObjIndex ParseObjFaceToken(const std::string& token) {
+    ObjIndex idx;
+    const size_t first = token.find('/');
+    if (first == std::string::npos) {
+        ParseObjInt(token, idx.v);
+        return idx;
+    }
+    ParseObjInt(token.substr(0, first), idx.v);
+    const size_t second = token.find('/', first + 1);
+    if (second == std::string::npos) {
+        ParseObjInt(token.substr(first + 1), idx.vt);
+        return idx;
+    }
+    if (second > first + 1) ParseObjInt(token.substr(first + 1, second - first - 1), idx.vt);
+    ParseObjInt(token.substr(second + 1), idx.vn);
+    return idx;
+}
+
+static size_t ResolveObjIndex(int idx, size_t count) {
+    if (idx > 0) {
+        const size_t i = static_cast<size_t>(idx - 1);
+        return i < count ? i : count;
+    }
+    if (idx < 0) {
+        const size_t neg = static_cast<size_t>(-idx);
+        return neg <= count ? (count - neg) : count;
+    }
+    return count;
+}
+
+static void ComputeMeshNormals(std::vector<Vertex3D>& vertices, const std::vector<uint32_t>& indices) {
+    for (auto& v : vertices) { v.nx = 0.0f; v.ny = 0.0f; v.nz = 0.0f; }
+    for (size_t i = 0; i + 2 < indices.size(); i += 3) {
+        const uint32_t i0 = indices[i], i1 = indices[i + 1], i2 = indices[i + 2];
+        if (i0 >= vertices.size() || i1 >= vertices.size() || i2 >= vertices.size()) continue;
+        const auto& a = vertices[i0];
+        const auto& b = vertices[i1];
+        const auto& c = vertices[i2];
+        const float ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z;
+        const float vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
+        const float nx = uy * vz - uz * vy;
+        const float ny = uz * vx - ux * vz;
+        const float nz = ux * vy - uy * vx;
+        for (uint32_t vi : { i0, i1, i2 }) {
+            vertices[vi].nx += nx; vertices[vi].ny += ny; vertices[vi].nz += nz;
+        }
+    }
+    for (auto& v : vertices) {
+        const float len = std::sqrt(v.nx * v.nx + v.ny * v.ny + v.nz * v.nz);
+        if (len > 1e-8f) { v.nx /= len; v.ny /= len; v.nz /= len; }
+        else { v.nx = 0.0f; v.ny = 1.0f; v.nz = 0.0f; }
+    }
+}
+
+bool DecodeObjMesh(const std::vector<uint8_t>& bytes, std::vector<Vertex3D>& vertices,
+                   std::vector<uint32_t>& indices, std::string& error) {
+    if (bytes.empty()) {
+        error = "empty OBJ data";
+        return false;
+    }
+    struct Pos { float x=0,y=0,z=0; };
+    struct Uv { float u=0,v=0; };
+    struct Nrm { float x=0,y=1,z=0; };
+    std::vector<Pos> positions;
+    std::vector<Uv> uvs;
+    std::vector<Nrm> normals;
+    vertices.clear();
+    indices.clear();
+
+    const char* begin = reinterpret_cast<const char*>(bytes.data());
+    const char* end = begin + bytes.size();
+    const char* cursor = begin;
+    size_t lineNo = 0;
+    while (cursor < end) {
+        const char* lineEnd = cursor;
+        while (lineEnd < end && *lineEnd != '\n' && *lineEnd != '\r') ++lineEnd;
+        ++lineNo;
+
+        const char* lineStart = cursor;
+        const char* lineLimit = lineEnd;
+        cursor = lineEnd;
+        if (cursor < end && *cursor == '\r') ++cursor;
+        if (cursor < end && *cursor == '\n') ++cursor;
+
+        // strip comments and leading whitespace
+        const char* hash = lineStart;
+        while (hash < lineLimit && *hash != '#') ++hash;
+        lineLimit = hash;
+        while (lineStart < lineLimit && (*lineStart == ' ' || *lineStart == '\t')) ++lineStart;
+        if (lineStart >= lineLimit) continue;
+
+        // tokenize line without allocating a full copy of the file
+        std::vector<std::string> tokens;
+        const char* p = lineStart;
+        while (p < lineLimit) {
+            while (p < lineLimit && (*p == ' ' || *p == '\t')) ++p;
+            if (p >= lineLimit) break;
+            const char* t = p;
+            while (p < lineLimit && *p != ' ' && *p != '\t') ++p;
+            tokens.emplace_back(t, static_cast<size_t>(p - t));
+        }
+        if (tokens.empty()) continue;
+        const std::string& tag = tokens[0];
+
+        if (tag == "v") {
+            Pos p3;
+            if (tokens.size() < 4 || !ParseObjFloat(tokens[1], p3.x) || !ParseObjFloat(tokens[2], p3.y) || !ParseObjFloat(tokens[3], p3.z)) {
+                error = "invalid OBJ vertex at line " + std::to_string(lineNo);
+                return false;
+            }
+            positions.push_back(p3);
+        } else if (tag == "vt") {
+            Uv uv;
+            if (tokens.size() < 3 || !ParseObjFloat(tokens[1], uv.u) || !ParseObjFloat(tokens[2], uv.v)) {
+                error = "invalid OBJ texcoord at line " + std::to_string(lineNo);
+                return false;
+            }
+            uvs.push_back(uv);
+        } else if (tag == "vn") {
+            Nrm n;
+            if (tokens.size() < 4 || !ParseObjFloat(tokens[1], n.x) || !ParseObjFloat(tokens[2], n.y) || !ParseObjFloat(tokens[3], n.z)) {
+                error = "invalid OBJ normal at line " + std::to_string(lineNo);
+                return false;
+            }
+            normals.push_back(n);
+        } else if (tag == "f") {
+            if (tokens.size() < 4) {
+                error = "invalid OBJ face at line " + std::to_string(lineNo);
+                return false;
+            }
+            auto emitVertex = [&](const std::string& faceToken, uint32_t& outIndex) -> bool {
+                const ObjIndex idx = ParseObjFaceToken(faceToken);
+                const size_t pi = ResolveObjIndex(idx.v, positions.size());
+                if (pi >= positions.size()) { error = "OBJ face references missing position at line " + std::to_string(lineNo); return false; }
+                Vertex3D v{};
+                const Pos& pos = positions[pi];
+                v.x = pos.x; v.y = pos.y; v.z = pos.z;
+                v.r = 1.0f; v.g = 1.0f; v.b = 1.0f; v.a = 1.0f;
+                if (idx.vt != 0) {
+                    const size_t ti = ResolveObjIndex(idx.vt, uvs.size());
+                    if (ti >= uvs.size()) { error = "OBJ face references missing texcoord at line " + std::to_string(lineNo); return false; }
+                    v.u = uvs[ti].u; v.v = uvs[ti].v;
+                }
+                if (idx.vn != 0) {
+                    const size_t ni = ResolveObjIndex(idx.vn, normals.size());
+                    if (ni >= normals.size()) { error = "OBJ face references missing normal at line " + std::to_string(lineNo); return false; }
+                    v.nx = normals[ni].x; v.ny = normals[ni].y; v.nz = normals[ni].z;
+                } else {
+                    v.nx = 0.0f; v.ny = 0.0f; v.nz = 0.0f;
+                }
+                outIndex = static_cast<uint32_t>(vertices.size());
+                vertices.push_back(v);
+                return true;
+            };
+
+            std::vector<uint32_t> face;
+            face.reserve(tokens.size() - 1);
+            for (size_t i = 1; i < tokens.size(); ++i) {
+                uint32_t vi = 0;
+                if (!emitVertex(tokens[i], vi)) return false;
+                face.push_back(vi);
+            }
+            for (size_t i = 1; i + 1 < face.size(); ++i) {
+                indices.push_back(face[0]);
+                indices.push_back(face[i]);
+                indices.push_back(face[i + 1]);
+            }
+        }
+        // ignore o/g/s/mtllib/usemtl and unknown tags for forward compatibility
+    }
+
+    if (vertices.empty() || indices.empty()) {
+        error = "OBJ contains no mesh faces";
+        return false;
+    }
+    if (indices.size() > static_cast<size_t>((std::numeric_limits<uint32_t>::max)())) {
+        error = "OBJ mesh is too large";
+        return false;
+    }
+
+    bool hasNormals = false;
+    for (const auto& v : vertices) {
+        if (v.nx != 0.0f || v.ny != 0.0f || v.nz != 0.0f) { hasNormals = true; break; }
+    }
+    if (!hasNormals) ComputeMeshNormals(vertices, indices);
+    return true;
+}
+
+static bool IsLikelyObjMesh(const std::vector<uint8_t>& bytes, const std::string& key) {
+    const std::string ext = Extension(key);
+    if (ext == "obj") return true;
+    if (ext == "lfmh") return false;
+    // Heuristic for extensionless/memory keys: OBJ text starts with common tags/comments.
+    size_t i = 0;
+    while (i < bytes.size() && (bytes[i] == ' ' || bytes[i] == '\t' || bytes[i] == '\r' || bytes[i] == '\n')) ++i;
+    if (i >= bytes.size()) return false;
+    const char c = static_cast<char>(bytes[i]);
+    if (c == '#') return true;
+    if (bytes.size() - i >= 2) {
+        const char c2 = static_cast<char>(bytes[i + 1]);
+        if ((c == 'v' && (c2 == ' ' || c2 == '\t' || c2 == 'n' || c2 == 't')) ||
+            (c == 'f' && (c2 == ' ' || c2 == '\t')) ||
+            (c == 'o' && (c2 == ' ' || c2 == '\t')) ||
+            (c == 'g' && (c2 == ' ' || c2 == '\t')) ||
+            (c == 's' && (c2 == ' ' || c2 == '\t'))) {
+            // Make sure it's text-ish.
+            size_t printable = 0;
+            const size_t sample = (std::min)(bytes.size(), size_t{ 256 });
+            for (size_t k = 0; k < sample; ++k) {
+                const unsigned char b = bytes[k];
+                if (b == '\n' || b == '\r' || b == '\t' || (b >= 32 && b < 127)) ++printable;
+            }
+            return printable > sample * 9 / 10;
+        }
+    }
+    return false;
+}
+
+bool DecodeLfmhMesh(const std::vector<uint8_t>& bytes, std::vector<Vertex3D>& vertices,
+                     std::vector<uint32_t>& indices, std::string& error) {
+    if (bytes.size() < 4) {
+        error = "mesh data is too small";
         return false;
     }
     if (ReadU32(bytes.data()) != kMeshMagic) {
         error = "invalid mesh magic";
+        return false;
+    }
+    if (bytes.size() < kMeshHeaderBytes) {
+        error = "truncated LFMH header";
         return false;
     }
     if (ReadU16(bytes.data() + 4) != kMeshVersion) {
@@ -390,6 +808,7 @@ bool DecodeMesh(const std::vector<uint8_t>& bytes, std::vector<Vertex3D>& vertic
         v.x = ReadF32(p + 0);  v.y = ReadF32(p + 4);  v.z = ReadF32(p + 8);
         v.nx = ReadF32(p + 12); v.ny = ReadF32(p + 16); v.nz = ReadF32(p + 20);
         v.r = ReadF32(p + 24); v.g = ReadF32(p + 28); v.b = ReadF32(p + 32); v.a = ReadF32(p + 36);
+        v.u = ReadF32(p + 40); v.v = ReadF32(p + 44);
     }
     const uint8_t* idx = payload + vertexBytes;
     for (int i = 0; i < indexCount; ++i) {
@@ -401,6 +820,22 @@ bool DecodeMesh(const std::vector<uint8_t>& bytes, std::vector<Vertex3D>& vertic
         indices[static_cast<size_t>(i)] = value;
     }
     return true;
+}
+
+bool DecodeMeshPayload(const std::vector<uint8_t>& bytes, const std::string& key,
+                       std::vector<Vertex3D>& vertices, std::vector<uint32_t>& indices,
+                       std::string& error) {
+    if (IsLikelyObjMesh(bytes, key)) {
+        return DecodeObjMesh(bytes, vertices, indices, error);
+    }
+    // Try native LFMH first, then OBJ as fallback for unknown extensions.
+    std::string meshError;
+    if (DecodeLfmhMesh(bytes, vertices, indices, meshError)) return true;
+    std::string objError;
+    if (DecodeObjMesh(bytes, vertices, indices, objError)) return true;
+    error = meshError;
+    if (!objError.empty() && objError != meshError) error += "; OBJ: " + objError;
+    return false;
 }
 
 } // namespace
@@ -417,13 +852,17 @@ struct AssetManager::DecodedPayload {
     int height = 0;
     std::vector<Vertex3D> vertices;
     std::vector<uint32_t> indices;
+    VolumeTextureData volume;
 };
 
 struct AssetManager::PreparedResource {
     std::unique_ptr<std::vector<uint8_t>> bytes;
     std::unique_ptr<DataStore> data;
+    std::unique_ptr<VolumeTextureData> volume;
+    std::unique_ptr<ShaderData> shader;
     Renderer::TextureId texture = Renderer::InvalidTexture;
     Renderer::MeshId mesh = Renderer::InvalidMesh;
+    Renderer::VolumeTextureId volumeTexture = Renderer::InvalidVolumeTexture;
     SoundId sound = Audio::InvalidSound;
     size_t cachedBytes = 0;
 };
@@ -451,8 +890,11 @@ struct AssetManager::Entry {
     // Committed resources (main-thread commit, reads under m_mutex).
     std::unique_ptr<std::vector<uint8_t>> bytes;
     std::unique_ptr<DataStore> data;
+    std::unique_ptr<VolumeTextureData> volume;
+    std::unique_ptr<ShaderData> shader;
     Renderer::TextureId texture = Renderer::InvalidTexture;
     Renderer::MeshId mesh = Renderer::InvalidMesh;
+    Renderer::VolumeTextureId volumeTexture = Renderer::InvalidVolumeTexture;
     SoundId sound = Audio::InvalidSound;
     size_t cachedBytes = 0;
 };
@@ -533,8 +975,11 @@ void AssetManager::ReleaseResources(Entry& entry) {
     // Renderer textures/meshes remain owned by Renderer until its Shutdown().
     entry.texture = Renderer::InvalidTexture;
     entry.mesh = Renderer::InvalidMesh;
+    entry.volumeTexture = Renderer::InvalidVolumeTexture;
     entry.bytes.reset();
     entry.data.reset();
+    entry.volume.reset();
+    entry.shader.reset();
     if (entry.cachedBytes <= m_cacheBytes) m_cacheBytes -= entry.cachedBytes;
     else m_cacheBytes = 0;
     entry.cachedBytes = 0;
@@ -731,7 +1176,11 @@ bool AssetManager::DecodePayload(AssetType type, const std::string& key,
     case AssetType::Texture:
         return DecodeTexture(bytes, key, out.width, out.height, out.rgba, error);
     case AssetType::Mesh:
-        return DecodeMesh(bytes, out.vertices, out.indices, error);
+        return DecodeMeshPayload(bytes, key, out.vertices, out.indices, error);
+    case AssetType::VolumeTexture:
+        return DecodeVolumeTexture(bytes, out.volume, error);
+    case AssetType::Shader:
+        return true; // source/bytecode handled in Commit()
     default:
         error = "unsupported asset type";
         return false;
@@ -807,6 +1256,37 @@ bool AssetManager::Commit(AssetType type, const std::string& source, DecodedPayl
         out.data = std::move(store);
         return true;
     }
+    case AssetType::VolumeTexture: {
+        auto volume = std::make_unique<VolumeTextureData>(std::move(decoded.volume));
+        if (m_renderer && m_renderer->IsReady()) {
+            out.volumeTexture = m_renderer->CreateVolumeTexture(
+                volume->rgba.data(), volume->width, volume->height, volume->depth);
+            // GPU handle is optional; CPU data remains the source of truth for this asset type.
+        }
+        out.cachedBytes = volume->rgba.size();
+        out.volume = std::move(volume);
+        return true;
+    }
+    case AssetType::Shader: {
+        auto shader = std::make_unique<ShaderData>();
+        shader->sourceName = source;
+        const std::string ext = Extension(source);
+        const bool isBytecode = (ext == "cso" || ext == "dxbc");
+        shader->isBytecode = isBytecode;
+        if (isBytecode) {
+            shader->bytecode = std::move(decoded.bytes);
+            if (shader->bytecode.empty()) {
+                error = "shader bytecode is empty";
+                return false;
+            }
+            out.cachedBytes = shader->bytecode.size();
+        } else {
+            shader->source.assign(reinterpret_cast<const char*>(decoded.bytes.data()), decoded.bytes.size());
+            out.cachedBytes = shader->source.size();
+        }
+        out.shader = std::move(shader);
+        return true;
+    }
     default:
         error = "unsupported asset type";
         return false;
@@ -853,9 +1333,12 @@ size_t AssetManager::Poll() {
         entry.committing = false;
         entry.texture = prepared.texture;
         entry.mesh = prepared.mesh;
+        entry.volumeTexture = prepared.volumeTexture;
         entry.sound = prepared.sound;
         entry.bytes = std::move(prepared.bytes);
         entry.data = std::move(prepared.data);
+        entry.volume = std::move(prepared.volume);
+        entry.shader = std::move(prepared.shader);
         entry.cachedBytes = ok ? prepared.cachedBytes : 0;
         entry.touchOrder = ++m_touchCounter;
         entry.job.Reset();
@@ -1052,6 +1535,41 @@ const DataStore* AssetManager::GetData(AssetId id) const {
     return entry->state == AssetState::Ready ? entry->data.get() : nullptr;
 }
 
+const VolumeTextureData* AssetManager::GetVolumeTexture(AssetId id) const {
+    auto entry = FindEntry(id);
+    if (!entry) return nullptr;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return entry->state == AssetState::Ready ? entry->volume.get() : nullptr;
+}
+
+Renderer::VolumeTextureId AssetManager::GetVolumeTextureHandle(AssetId id) const {
+    auto entry = FindEntry(id);
+    if (!entry) return Renderer::InvalidVolumeTexture;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return entry->state == AssetState::Ready ? entry->volumeTexture : Renderer::InvalidVolumeTexture;
+}
+
+const ShaderData* AssetManager::GetShader(AssetId id) const {
+    auto entry = FindEntry(id);
+    if (!entry) return nullptr;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return entry->state == AssetState::Ready ? entry->shader.get() : nullptr;
+}
+
+ShaderCompileResult AssetManager::CompileShader(const ShaderData& shader, const char* entryPoint,
+                                                const char* target, bool optimize) {
+    if (shader.isBytecode) {
+        ShaderCompileResult result;
+        result.bytecode = shader.bytecode;
+        result.entryPoint = entryPoint ? entryPoint : "";
+        result.target = target ? target : "";
+        result.ok = !result.bytecode.empty();
+        if (!result.ok) result.errors = "shader bytecode is empty";
+        return result;
+    }
+    return Renderer::CompileShaderSource(shader.source, entryPoint, target, shader.sourceName.c_str(), optimize);
+}
+
 bool AssetManager::AddRef(AssetId id) {
     auto entry = FindEntry(id);
     if (!entry) return false;
@@ -1187,6 +1705,24 @@ std::vector<uint8_t> AssetManager::EncodeTextureRGBA(int width, int height, cons
     return out;
 }
 
+std::vector<uint8_t> AssetManager::EncodeVolumeRGBA(int width, int height, int depth, const void* rgba) {
+    if (!rgba || width <= 0 || height <= 0 || depth <= 0 ||
+        width > kMaxVolumeDimension || height > kMaxVolumeDimension || depth > kMaxVolumeDimension) {
+        return {};
+    }
+    const size_t voxelCount = static_cast<size_t>(width) * static_cast<size_t>(height) * static_cast<size_t>(depth);
+    if (voxelCount > (std::numeric_limits<size_t>::max)() / 4u) return {};
+    const size_t payload = voxelCount * 4u;
+    std::vector<uint8_t> out(kVolumeHeaderBytes + payload);
+    WriteU32(out.data(), kVolumeMagic);
+    WriteU32(out.data() + 4, static_cast<uint32_t>(width));
+    WriteU32(out.data() + 8, static_cast<uint32_t>(height));
+    WriteU32(out.data() + 12, static_cast<uint32_t>(depth));
+    WriteU32(out.data() + 16, 0u); // reserved flags
+    std::memcpy(out.data() + kVolumeHeaderBytes, rgba, payload);
+    return out;
+}
+
 std::vector<uint8_t> AssetManager::EncodeMesh(const Vertex3D* vertices, int vertexCount,
                                               const uint32_t* indices, int indexCount) {
     if (!vertices || !indices || vertexCount <= 0 || indexCount <= 0 || (indexCount % 3) != 0) {
@@ -1207,6 +1743,7 @@ std::vector<uint8_t> AssetManager::EncodeMesh(const Vertex3D* vertices, int vert
         WriteF32(p + 0, v.x);  WriteF32(p + 4, v.y);  WriteF32(p + 8, v.z);
         WriteF32(p + 12, v.nx); WriteF32(p + 16, v.ny); WriteF32(p + 20, v.nz);
         WriteF32(p + 24, v.r); WriteF32(p + 28, v.g); WriteF32(p + 32, v.b); WriteF32(p + 36, v.a);
+        WriteF32(p + 40, v.u); WriteF32(p + 44, v.v);
     }
     uint8_t* idx = payload + vertexBytes;
     for (int i = 0; i < indexCount; ++i) WriteU32(idx + static_cast<size_t>(i) * 4u, indices[i]);

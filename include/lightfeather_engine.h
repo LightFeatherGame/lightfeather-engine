@@ -234,6 +234,9 @@ private:
     bool CreateWindowAndDevice();
     void ShutdownWindowAndDevice();
     void TickFrame();
+    bool PumpMessages();
+    void UpdateSimulation(float scaledDt);
+    float ClampFrameDelta(float rawDt) const;
     void ApplyPendingResize();
     void ShutdownSubsystems();
     static void OnPresentBegin(void* context);

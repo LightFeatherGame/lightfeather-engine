@@ -21,15 +21,31 @@ namespace lightfeather {
 
 class Engine;
 
-inline constexpr const char* kAssetsVersion = "1.0.0";
+inline constexpr const char* kAssetsVersion = "1.2.0";
 
 enum class AssetType : uint8_t {
-    Bytes = 0,   // raw file bytes
-    Texture = 1, // RGBA8 image (LFRG, TGA, BMP) -> Renderer::TextureId
-    Mesh = 2,    // indexed 3D mesh (LFMH) -> Renderer::MeshId
-    Sound = 3,   // WAV PCM / IEEE float -> SoundId
-    Data = 4,    // DataStore config (binary, text or JSON)
+    Bytes = 0,         // raw file bytes
+    Texture = 1,       // RGBA8 image (LFRG, TGA, BMP, PNG, JPG, GIF, TIFF via WIC) -> Renderer::TextureId
+    Mesh = 2,          // indexed 3D model/mesh (LFMH, OBJ) -> Renderer::MeshId
+    Sound = 3,         // WAV PCM / IEEE float -> SoundId
+    Data = 4,          // DataStore config (binary, text or JSON)
+    VolumeTexture = 5, // 3D RGBA8 volume texture (LFV3) -> CPU-side VolumeTextureData
+    Shader = 6,        // Shader source/bytecode (.hlsl source or .cso/.dxbc compiled blob)
     Count
+};
+
+struct VolumeTextureData {
+    int width = 0;
+    int height = 0;
+    int depth = 0;
+    std::vector<uint8_t> rgba; // width * height * depth * 4 bytes, slice-major (z, then y, then x)
+};
+
+struct ShaderData {
+    std::vector<uint8_t> bytecode; // compiled DXBC/CSO bytecode when available
+    std::string source;            // original HLSL source when loaded from text
+    std::string sourceName;        // original path/key
+    bool isBytecode = false;       // true for .cso/.dxbc blobs
 };
 
 enum class AssetState : uint8_t {
@@ -108,6 +124,16 @@ public:
     AssetId Load(AssetType type, const std::string& path, ReadyCallback onReady = {});
     AssetId Load(AssetType type, const std::wstring& path, ReadyCallback onReady = {});
 
+    // Typed convenience loaders (same behavior as Load(type, ...)).
+    AssetId LoadBytes(const std::string& path, ReadyCallback onReady = {}) { return Load(AssetType::Bytes, path, std::move(onReady)); }
+    AssetId LoadTexture(const std::string& path, ReadyCallback onReady = {}) { return Load(AssetType::Texture, path, std::move(onReady)); }
+    AssetId LoadModel(const std::string& path, ReadyCallback onReady = {}) { return Load(AssetType::Mesh, path, std::move(onReady)); }
+    AssetId LoadMesh(const std::string& path, ReadyCallback onReady = {}) { return Load(AssetType::Mesh, path, std::move(onReady)); }
+    AssetId LoadSound(const std::string& path, ReadyCallback onReady = {}) { return Load(AssetType::Sound, path, std::move(onReady)); }
+    AssetId LoadData(const std::string& path, ReadyCallback onReady = {}) { return Load(AssetType::Data, path, std::move(onReady)); }
+    AssetId LoadVolumeTexture(const std::string& path, ReadyCallback onReady = {}) { return Load(AssetType::VolumeTexture, path, std::move(onReady)); }
+    AssetId LoadShader(const std::string& path, ReadyCallback onReady = {}) { return Load(AssetType::Shader, path, std::move(onReady)); }
+
     // Registers an in-memory payload under a caller-chosen key. Duplicate keys
     // act as cache hits and ignore the new bytes. Memory assets cannot be Reload()ed.
     AssetId LoadMemory(AssetType type, const std::string& key, std::vector<uint8_t> bytes,
@@ -131,6 +157,12 @@ public:
     Renderer::MeshId GetMesh(AssetId id) const;
     SoundId GetSound(AssetId id) const;
     const DataStore* GetData(AssetId id) const;
+    const VolumeTextureData* GetVolumeTexture(AssetId id) const;
+    Renderer::VolumeTextureId GetVolumeTextureHandle(AssetId id) const;
+    const ShaderData* GetShader(AssetId id) const;
+
+    // Compiles HLSL source from a loaded Shader asset. For .cso/.dxbc assets returns bytecode as-is.
+    static ShaderCompileResult CompileShader(const ShaderData& shader, const char* entryPoint, const char* target, bool optimize = true);
 
     // Commits finished worker decodes on the main thread and dispatches queued
     // loads. Call once per frame (Engine does this before game Update()).
@@ -167,6 +199,8 @@ public:
     static std::vector<uint8_t> EncodeTextureRGBA(int width, int height, const void* rgba);
     static std::vector<uint8_t> EncodeMesh(const Vertex3D* vertices, int vertexCount,
                                            const uint32_t* indices, int indexCount);
+    // Encodes a 3D RGBA8 volume (slice-major: z, then y, then x). Returns empty on invalid input.
+    static std::vector<uint8_t> EncodeVolumeRGBA(int width, int height, int depth, const void* rgba);
 
 private:
     struct Entry;
