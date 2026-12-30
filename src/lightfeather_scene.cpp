@@ -1,10 +1,22 @@
 #include "lightfeather_scene.h"
+#include "lightfeather_jobs.h"
 
 #include <algorithm>
 #include <cmath>
 #include <vector>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h> // VK_SPACE, VK_CONTROL
+#endif
+
 namespace lightfeather {
+
+namespace {
+constexpr int kMaxHierarchyDepth = 1024;
+} // namespace
 
 Mat4 TransformComponent::ToMatrix() const {
     return Translation(position) * RotationY(rotation.y) * RotationX(rotation.x) *
@@ -159,15 +171,73 @@ Mat4 World::LocalMatrix(EntityId entity) const {
 Mat4 World::WorldMatrix(EntityId entity) const {
     Mat4 result = LocalMatrix(entity);
     EntityId current = entity;
-    for (int depth = 0; depth < 1024 && current.IsValid(); ++depth) {
+    for (int depth = 0; depth < kMaxHierarchyDepth && current.IsValid(); ++depth) {
         const Slot* slot = FindSlot(current);
         if (!slot || !slot->transform.parent.IsValid()) break;
-        const Slot* parent = FindSlot(slot->transform.parent);
+        const EntityId parentId = slot->transform.parent;
+        const Slot* parent = FindSlot(parentId);
         if (!parent) break;
         result = parent->transform.ToMatrix() * result;
-        current = slot->transform.parent;
+        current = parentId;
     }
     return result;
+}
+
+void World::ComputeWorldMatrices(std::vector<Mat4>& out) const {
+    const size_t n = m_slots.size();
+    out.assign(n, Mat4{});
+    if (n == 0) return;
+
+    auto isLiveParent = [&](EntityId p) -> const Slot* {
+        if (!p.IsValid() || p.index >= n) return nullptr;
+        const Slot& ps = m_slots[p.index];
+        return (ps.alive && ps.id.generation == p.generation) ? &ps : nullptr;
+    };
+
+    // Reuse traversal scratch across calls to avoid per-frame allocations.
+    static thread_local std::vector<uint8_t> done;
+    static thread_local std::vector<uint32_t> chain;
+    done.assign(n, 0);
+    chain.clear();
+    if (chain.capacity() < 16) chain.reserve(16);
+
+    for (size_t i = 0; i < n; ++i) {
+        if (done[i]) continue;
+        chain.clear();
+        uint32_t cur = static_cast<uint32_t>(i);
+        for (int depth = 0; depth < kMaxHierarchyDepth && cur < n && !done[cur]; ++depth) {
+            chain.push_back(cur);
+            const Slot& s = m_slots[cur];
+            if (!s.alive) break;
+            const EntityId p = s.transform.parent;
+            const Slot* ps = isLiveParent(p);
+            if (!ps || done[p.index]) break;
+            bool cycle = false;
+            for (uint32_t c : chain) {
+                if (c == p.index) { cycle = true; break; }
+            }
+            if (cycle) break;
+            cur = p.index;
+        }
+
+        for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+            const uint32_t idx = *it;
+            if (done[idx]) continue;
+            const Slot& s = m_slots[idx];
+            if (!s.alive) {
+                out[idx] = Mat4{};
+                done[idx] = 1;
+                continue;
+            }
+            const Slot* ps = isLiveParent(s.transform.parent);
+            if (ps && done[s.transform.parent.index]) {
+                out[idx] = out[s.transform.parent.index] * s.transform.ToMatrix();
+            } else {
+                out[idx] = s.transform.ToMatrix();
+            }
+            done[idx] = 1;
+        }
+    }
 }
 
 void World::AddSystem(std::string name, SystemFn update) {
@@ -242,12 +312,28 @@ void CameraController::Update(SceneCamera& camera, float dt, Input& input) {
     }
 }
 
-void DrawWorld3D(const World& world, const AssetManager& assets, Renderer& renderer) {
+void DrawWorld3D(const World& world, const AssetManager& assets, Renderer& renderer, JobSystem* /*jobs*/) {
+    struct DrawItem {
+        EntityId id;
+        const MeshRenderable* item = nullptr;
+    };
+    // Reuse per-frame scratch to keep render submission allocation-free in steady state.
+    static thread_local std::vector<DrawItem> items;
+    static thread_local std::vector<Mat4> worldMatrices;
+    items.clear();
     world.Pool<MeshRenderable>().ForEach([&](EntityId id, const MeshRenderable& item) {
         if (!item.visible || !assets.IsReady(item.mesh)) return;
-        renderer.DrawMesh(assets.GetMesh(item.mesh), world.WorldMatrix(id),
-                          item.tint, item.material, assets.GetTexture(item.texture));
+        items.push_back(DrawItem{id, &item});
     });
+    if (items.empty()) return;
+
+    world.ComputeWorldMatrices(worldMatrices);
+
+    for (const auto& it : items) {
+        const Mat4& worldM = (it.id.index < worldMatrices.size()) ? worldMatrices[it.id.index] : Mat4{};
+        renderer.DrawMesh(assets.GetMesh(it.item->mesh), worldM,
+                          it.item->tint, it.item->material, assets.GetTexture(it.item->texture));
+    }
 }
 
 } // namespace lightfeather
