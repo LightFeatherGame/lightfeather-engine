@@ -185,6 +185,7 @@ void LinearArena::Reset(bool releaseCommittedPages) noexcept {
     m_used = 0;
     m_peak = 0;
     m_allocationCount = 0;
+    m_failedAllocationCount = 0;
     ++m_generation;
 }
 

@@ -72,8 +72,9 @@ public:
     [[nodiscard]] Marker Mark() const noexcept { return Marker{ m_used, m_base, m_generation }; }
     [[nodiscard]] bool Rewind(Marker marker) noexcept;
 
-    // Resets used/peak/allocation counters. releaseCommittedPages also decommits
-    // the pages back to the OS; the next Allocate commits them again on demand.
+    // Resets used/peak/allocation counters (including failed allocations).
+    // releaseCommittedPages also decommits the pages back to the OS; the next
+    // Allocate commits them again on demand.
     void Reset(bool releaseCommittedPages = false) noexcept;
 
     size_t Capacity() const noexcept { return m_capacity; }
