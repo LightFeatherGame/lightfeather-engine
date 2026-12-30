@@ -38,7 +38,7 @@ struct Bundle {
     [[nodiscard]] bool Load(const std::string& path, std::string* error = nullptr);
 };
 
-std::vector<uint8_t> EncodeBundle(const Bundle& bundle);
+[[nodiscard]] std::vector<uint8_t> EncodeBundle(const Bundle& bundle);
 [[nodiscard]] bool DecodeBundle(const void* data, size_t size, Bundle& out, std::string* error = nullptr);
 
 // Pipeline converters. Return an empty vector on invalid input.
@@ -66,7 +66,7 @@ struct ManifestItem {
                    std::string* error = nullptr);
 [[nodiscard]] bool ParseAssetType(const std::string& name, AssetType& out);
 const char* AssetTypeName(AssetType type);
-std::string BundleExtension(AssetType type);
+[[nodiscard]] std::string BundleExtension(AssetType type);
 
 // Reads manifest + sources relative to the manifest directory and fills bundle.
 [[nodiscard]] bool BuildBundleFromManifest(const std::string& manifestPath, Bundle& out,
