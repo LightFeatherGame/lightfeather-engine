@@ -34,14 +34,13 @@ public:
     LinearArena(const LinearArena&) = delete;
     LinearArena& operator=(const LinearArena&) = delete;
 
-    bool IsValid() const noexcept { return m_base != nullptr && m_capacity != 0; }
-    bool IsExternal() const noexcept { return m_external; }
+    [[nodiscard]] bool IsValid() const noexcept { return m_base != nullptr && m_capacity != 0; }
+    [[nodiscard]] bool IsExternal() const noexcept { return m_external; }
 
     // Returns bytes aligned to alignment, or nullptr on zero size, invalid
     // alignment, capacity exhaustion or a failed page commit. Used is unchanged
     // by a failed allocation.
-    void* Allocate(size_t bytes, size_t alignment = kDefaultAlignment) noexcept {
-        // Fast path: bump pointer with no extra work when memory is already committed.
+    [[nodiscard]] void* Allocate(size_t bytes, size_t alignment = kDefaultAlignment) noexcept {        // Fast path: bump pointer with no extra work when memory is already committed.
         if (bytes != 0 && m_base != nullptr && alignment != 0) {
             const size_t mask = alignment - 1;
             if ((alignment & mask) == 0) { // power-of-two
@@ -61,7 +60,7 @@ public:
     }
 
     template <typename T>
-    T* AllocateArray(size_t count = 1) noexcept {
+    [[nodiscard]] T* AllocateArray(size_t count = 1) noexcept {
         if (count == 0 || count > (std::numeric_limits<size_t>::max)() / sizeof(T)) {
             return nullptr;
         }
@@ -69,8 +68,8 @@ public:
     }
 
     // Markers are validated by arena identity and a reset generation.
-    Marker Mark() const noexcept { return Marker{ m_used, m_base, m_generation }; }
-    bool Rewind(Marker marker) noexcept;
+    [[nodiscard]] Marker Mark() const noexcept { return Marker{ m_used, m_base, m_generation }; }
+    [[nodiscard]] bool Rewind(Marker marker) noexcept;
 
     // Resets used/peak/allocation counters. releaseCommittedPages also decommits
     // the pages back to the OS; the next Allocate commits them again on demand.
@@ -115,7 +114,7 @@ public:
     ScopedArenaMarker& operator=(const ScopedArenaMarker&) = delete;
 
     void Dismiss() noexcept { m_active = false; }
-    LinearArena::Marker Marker() const noexcept { return m_marker; }
+    [[nodiscard]] LinearArena::Marker Marker() const noexcept { return m_marker; }
 
 private:
     LinearArena& m_arena;
