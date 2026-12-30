@@ -40,7 +40,8 @@ public:
     // Returns bytes aligned to alignment, or nullptr on zero size, invalid
     // alignment, capacity exhaustion or a failed page commit. Used is unchanged
     // by a failed allocation.
-    [[nodiscard]] void* Allocate(size_t bytes, size_t alignment = kDefaultAlignment) noexcept {        // Fast path: bump pointer with no extra work when memory is already committed.
+    [[nodiscard]] void* Allocate(size_t bytes, size_t alignment = kDefaultAlignment) noexcept {
+        // Fast path: bump pointer with no extra work when memory is already committed.
         if (bytes != 0 && m_base != nullptr && alignment != 0) {
             const size_t mask = alignment - 1;
             if ((alignment & mask) == 0) { // power-of-two
