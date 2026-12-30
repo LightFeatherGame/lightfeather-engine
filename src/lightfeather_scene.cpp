@@ -129,14 +129,16 @@ bool World::IsAlive(EntityId entity) const {
 bool World::SetParent(EntityId entity, EntityId parent) {
     Slot* slot = FindSlot(entity);
     if (!slot || entity == parent) return false;
+    Slot* parentSlot = nullptr;
     if (parent.IsValid()) {
-        if (!IsAlive(parent) || IsDescendant(entity, parent)) return false;
+        parentSlot = FindSlot(parent);
+        if (!parentSlot || IsDescendant(entity, parent)) return false;
     }
     const EntityId oldParent = slot->transform.parent;
     if (oldParent == parent) return true;
     if (oldParent.IsValid()) RemoveChildLink(oldParent, entity);
     slot->transform.parent = parent;
-    if (parent.IsValid()) FindSlot(parent)->children.push_back(entity);
+    if (parentSlot) parentSlot->children.push_back(entity);
     return true;
 }
 
