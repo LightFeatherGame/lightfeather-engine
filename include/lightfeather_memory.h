@@ -46,14 +46,22 @@ public:
             const size_t mask = alignment - 1;
             if ((alignment & mask) == 0) { // power-of-two
                 const uintptr_t base = reinterpret_cast<uintptr_t>(m_base);
-                const uintptr_t aligned = (base + m_used + mask) & ~static_cast<uintptr_t>(mask);
-                const size_t offset = static_cast<size_t>(aligned - base);
-                const size_t end = offset + bytes;
-                if (end >= offset && end <= m_committed) {
-                    m_used = end;
-                    if (end > m_peak) m_peak = end;
-                    ++m_allocationCount;
-                    return reinterpret_cast<void*>(aligned);
+                const uintptr_t maxAddress = (std::numeric_limits<uintptr_t>::max)();
+                if (base <= maxAddress - m_used) {
+                    const uintptr_t current = base + m_used;
+                    if (current <= maxAddress - mask) {
+                        const uintptr_t aligned = (current + mask) & ~static_cast<uintptr_t>(mask);
+                        if (aligned >= base) {
+                            const size_t offset = static_cast<size_t>(aligned - base);
+                            const size_t end = offset + bytes;
+                            if (end >= offset && end <= m_committed) {
+                                m_used = end;
+                                if (end > m_peak) m_peak = end;
+                                ++m_allocationCount;
+                                return reinterpret_cast<void*>(aligned);
+                            }
+                        }
+                    }
                 }
             }
         }
