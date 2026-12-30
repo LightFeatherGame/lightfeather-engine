@@ -40,7 +40,25 @@ public:
     // Returns bytes aligned to alignment, or nullptr on zero size, invalid
     // alignment, capacity exhaustion or a failed page commit. Used is unchanged
     // by a failed allocation.
-    void* Allocate(size_t bytes, size_t alignment = kDefaultAlignment) noexcept;
+    void* Allocate(size_t bytes, size_t alignment = kDefaultAlignment) noexcept {
+        // Fast path: bump pointer with no extra work when memory is already committed.
+        if (bytes != 0 && m_base != nullptr && alignment != 0) {
+            const size_t mask = alignment - 1;
+            if ((alignment & mask) == 0) { // power-of-two
+                const uintptr_t base = reinterpret_cast<uintptr_t>(m_base);
+                const uintptr_t aligned = (base + m_used + mask) & ~static_cast<uintptr_t>(mask);
+                const size_t offset = static_cast<size_t>(aligned - base);
+                const size_t end = offset + bytes;
+                if (end >= offset && end <= m_committed) {
+                    m_used = end;
+                    if (end > m_peak) m_peak = end;
+                    ++m_allocationCount;
+                    return reinterpret_cast<void*>(aligned);
+                }
+            }
+        }
+        return AllocateSlow(bytes, alignment);
+    }
 
     template <typename T>
     T* AllocateArray(size_t count = 1) noexcept {
@@ -69,6 +87,8 @@ public:
     uint64_t Generation() const noexcept { return m_generation; }
 
 private:
+    void* AllocateSlow(size_t bytes, size_t alignment) noexcept;
+
     void* m_base = nullptr;
     size_t m_capacity = 0;
     size_t m_committed = 0;
