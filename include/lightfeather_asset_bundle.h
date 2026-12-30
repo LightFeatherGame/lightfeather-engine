@@ -33,13 +33,13 @@ struct Bundle {
 
     bool Add(AssetType type, std::string key, std::vector<uint8_t> bytes);
     const BundleEntry* Find(AssetType type, const std::string& key) const;
-    bool Verify(std::string* error = nullptr) const;
-    bool Save(const std::string& path, std::string* error = nullptr) const;
-    bool Load(const std::string& path, std::string* error = nullptr);
+    [[nodiscard]] bool Verify(std::string* error = nullptr) const;
+    [[nodiscard]] bool Save(const std::string& path, std::string* error = nullptr) const;
+    [[nodiscard]] bool Load(const std::string& path, std::string* error = nullptr);
 };
 
 std::vector<uint8_t> EncodeBundle(const Bundle& bundle);
-bool DecodeBundle(const void* data, size_t size, Bundle& out, std::string* error = nullptr);
+[[nodiscard]] bool DecodeBundle(const void* data, size_t size, Bundle& out, std::string* error = nullptr);
 
 // Pipeline converters. Return an empty vector on invalid input.
 // Raw RGBA bytes are top-left row-major (2D) or slice-major z,y,x (3D).
@@ -62,17 +62,17 @@ struct ManifestItem {
     std::string source;
     std::string converter;
 };
-bool ParseManifest(const std::string& text, std::vector<ManifestItem>& out,
+[[nodiscard]] bool ParseManifest(const std::string& text, std::vector<ManifestItem>& out,
                    std::string* error = nullptr);
-bool ParseAssetType(const std::string& name, AssetType& out);
+[[nodiscard]] bool ParseAssetType(const std::string& name, AssetType& out);
 const char* AssetTypeName(AssetType type);
 std::string BundleExtension(AssetType type);
 
 // Reads manifest + sources relative to the manifest directory and fills bundle.
-bool BuildBundleFromManifest(const std::string& manifestPath, Bundle& out,
+[[nodiscard]] bool BuildBundleFromManifest(const std::string& manifestPath, Bundle& out,
                              std::string* error = nullptr);
 // Extracts each payload into outDir using "<key><extension>". Returns false on failure.
-bool ExtractBundle(const Bundle& bundle, const std::string& outDir,
+[[nodiscard]] bool ExtractBundle(const Bundle& bundle, const std::string& outDir,
                    std::string* error = nullptr);
 
 } // namespace lightfeather
