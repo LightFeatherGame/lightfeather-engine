@@ -32,7 +32,7 @@ struct Bundle {
     std::vector<BundleEntry> entries;
 
     [[nodiscard]] bool Add(AssetType type, std::string key, std::vector<uint8_t> bytes);
-    const BundleEntry* Find(AssetType type, const std::string& key) const;
+    [[nodiscard]] const BundleEntry* Find(AssetType type, const std::string& key) const;
     [[nodiscard]] bool Verify(std::string* error = nullptr) const;
     [[nodiscard]] bool Save(const std::string& path, std::string* error = nullptr) const;
     [[nodiscard]] bool Load(const std::string& path, std::string* error = nullptr);
