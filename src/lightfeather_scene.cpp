@@ -188,12 +188,6 @@ void World::ComputeWorldMatrices(std::vector<Mat4>& out) const {
     out.assign(n, Mat4{});
     if (n == 0) return;
 
-    auto isLiveParent = [&](EntityId p) -> const Slot* {
-        if (!p.IsValid() || p.index >= n) return nullptr;
-        const Slot& ps = m_slots[p.index];
-        return (ps.alive && ps.id.generation == p.generation) ? &ps : nullptr;
-    };
-
     // Reuse traversal scratch across calls to avoid per-frame allocations.
     static thread_local std::vector<uint8_t> done;
     static thread_local std::vector<uint32_t> chain;
@@ -210,7 +204,7 @@ void World::ComputeWorldMatrices(std::vector<Mat4>& out) const {
             const Slot& s = m_slots[cur];
             if (!s.alive) break;
             const EntityId p = s.transform.parent;
-            const Slot* ps = isLiveParent(p);
+            const Slot* ps = FindSlot(p);
             if (!ps || done[p.index]) break;
             bool cycle = false;
             for (uint32_t c : chain) {
@@ -229,7 +223,7 @@ void World::ComputeWorldMatrices(std::vector<Mat4>& out) const {
                 done[idx] = 1;
                 continue;
             }
-            const Slot* ps = isLiveParent(s.transform.parent);
+            const Slot* ps = FindSlot(s.transform.parent);
             if (ps && done[s.transform.parent.index]) {
                 out[idx] = out[s.transform.parent.index] * s.transform.ToMatrix();
             } else {
