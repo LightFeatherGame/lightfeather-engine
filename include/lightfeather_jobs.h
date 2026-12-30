@@ -76,10 +76,10 @@ public:
     // Schedules a callable and returns immediately. An empty callable or a call
     // made after shutdown/while the submission limit is reached returns an
     // invalid handle. Exceptions are captured and rethrown by Wait().
-    JobHandle Submit(std::function<void()> task);
+    [[nodiscard]] JobHandle Submit(std::function<void()> task);
 
     template <typename Fn>
-    JobHandle Submit(Fn&& task) {
+    [[nodiscard]] JobHandle Submit(Fn&& task) {
         using Task = std::decay_t<Fn>;
         return Submit(std::function<void()>(Task(std::forward<Fn>(task))));
     }
@@ -90,10 +90,10 @@ public:
     // the same error/cancellation without running task. Dependency must belong to
     // this system (foreign ownership returns an invalid handle). Waiting
     // continuations count toward PendingJobs() and maxQueuedJobs.
-    JobHandle SubmitAfter(const JobHandle& dependency, std::function<void()> task);
+    [[nodiscard]] JobHandle SubmitAfter(const JobHandle& dependency, std::function<void()> task);
 
     template <typename Fn>
-    JobHandle SubmitAfter(const JobHandle& dependency, Fn&& task) {
+    [[nodiscard]] JobHandle SubmitAfter(const JobHandle& dependency, Fn&& task) {
         using Task = std::decay_t<Fn>;
         return SubmitAfter(dependency, std::function<void()>(Task(std::forward<Fn>(task))));
     }
@@ -103,26 +103,26 @@ public:
     // dependency fails or is cancelled, the returned handle completes with that
     // error/cancellation and task does not run; remaining dependencies are not
     // awaited. All valid dependencies must belong to this system.
-    JobHandle SubmitAfter(const std::vector<JobHandle>& dependencies, std::function<void()> task);
+    [[nodiscard]] JobHandle SubmitAfter(const std::vector<JobHandle>& dependencies, std::function<void()> task);
 
     template <typename Fn>
-    JobHandle SubmitAfter(const std::vector<JobHandle>& dependencies, Fn&& task) {
+    [[nodiscard]] JobHandle SubmitAfter(const std::vector<JobHandle>& dependencies, Fn&& task) {
         using Task = std::decay_t<Fn>;
         return SubmitAfter(dependencies, std::function<void()>(Task(std::forward<Fn>(task))));
     }
 
-    JobHandle SubmitAfter(std::initializer_list<JobHandle> dependencies, std::function<void()> task);
+    [[nodiscard]] JobHandle SubmitAfter(std::initializer_list<JobHandle> dependencies, std::function<void()> task);
 
     template <typename Fn>
-    JobHandle SubmitAfter(std::initializer_list<JobHandle> dependencies, Fn&& task) {
+    [[nodiscard]] JobHandle SubmitAfter(std::initializer_list<JobHandle> dependencies, Fn&& task) {
         using Task = std::decay_t<Fn>;
         return SubmitAfter(std::vector<JobHandle>(dependencies),
                            std::function<void()>(Task(std::forward<Fn>(task))));
     }
 
     // Convenience no-op job that completes after all dependencies succeed.
-    JobHandle WhenAll(const std::vector<JobHandle>& dependencies);
-    JobHandle WhenAll(std::initializer_list<JobHandle> dependencies);
+    [[nodiscard]] JobHandle WhenAll(const std::vector<JobHandle>& dependencies);
+    [[nodiscard]] JobHandle WhenAll(std::initializer_list<JobHandle> dependencies);
 
     // Blocks until the handle completes, helping execute queued jobs meanwhile.
     void Wait(const JobHandle& handle) const { handle.Wait(); }
@@ -158,12 +158,12 @@ public:
     // exception is rethrown by Wait(). After Shutdown, the handle completes with
     // JobCancelledError.
     template <typename Fn>
-    JobHandle ParallelForAsync(size_t count, size_t grain, Fn&& fn) {
+    [[nodiscard]] JobHandle ParallelForAsync(size_t count, size_t grain, Fn&& fn) {
         return ParallelForAsync(size_t{ 0 }, count, grain, std::forward<Fn>(fn));
     }
 
     template <typename Fn>
-    JobHandle ParallelForAsync(size_t begin, size_t end, size_t grain, Fn&& fn) {
+    [[nodiscard]] JobHandle ParallelForAsync(size_t begin, size_t end, size_t grain, Fn&& fn) {
         if (begin >= end) return JobHandle{};
         return ParallelForAsyncImpl(begin, end, grain, std::function<void(size_t, size_t)>(
             [fn = std::forward<Fn>(fn)](size_t first, size_t last) mutable {
