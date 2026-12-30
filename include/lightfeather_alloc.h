@@ -27,6 +27,8 @@ inline void* Alloc(size_t size) noexcept {
 
 inline void* AllocAligned(size_t size, size_t alignment) noexcept {
     if (alignment < sizeof(void*)) alignment = sizeof(void*);
+    // posix_memalign/_aligned_malloc/mimalloc all require power-of-two alignment.
+    if ((alignment & (alignment - 1)) != 0) return nullptr;
 #if defined(LIGHTFEATHER_USE_MIMALLOC)
     return mi_malloc_aligned(size, alignment);
 #else
