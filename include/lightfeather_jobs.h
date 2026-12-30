@@ -43,10 +43,10 @@ class JobHandle {
 public:
     JobHandle() = default;
 
-    bool IsValid() const noexcept { return m_state != nullptr; }
-    bool IsDone() const noexcept;
-    bool IsCancelled() const noexcept;
-    uint64_t Id() const noexcept;
+    [[nodiscard]] bool IsValid() const noexcept { return m_state != nullptr; }
+    [[nodiscard]] bool IsDone() const noexcept;
+    [[nodiscard]] bool IsCancelled() const noexcept;
+    [[nodiscard]] uint64_t Id() const noexcept;
     void Wait() const;
     void Reset() noexcept { m_state.reset(); }
 
@@ -175,15 +175,15 @@ public:
     // from one of this pool's worker threads throws std::logic_error.
     void Shutdown(ShutdownMode mode = ShutdownMode::Drain);
 
-    unsigned WorkerCount() const noexcept;
-    bool IsRunning() const noexcept;
-    bool IsWorkerThread() const noexcept;
+    [[nodiscard]] unsigned WorkerCount() const noexcept;
+    [[nodiscard]] bool IsRunning() const noexcept;
+    [[nodiscard]] bool IsWorkerThread() const noexcept;
 
     // Approximate number of accepted, unfinished jobs (queued, running, or
     // continuations waiting for dependencies; useful for telemetry).
-    size_t PendingJobs() const noexcept;
+    [[nodiscard]] size_t PendingJobs() const noexcept;
     // True when there are no accepted, unfinished jobs.
-    bool IsIdle() const noexcept { return PendingJobs() == 0; }
+    [[nodiscard]] bool IsIdle() const noexcept { return PendingJobs() == 0; }
 
 private:
     struct Impl;
