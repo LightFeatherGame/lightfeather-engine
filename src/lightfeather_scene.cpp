@@ -95,7 +95,9 @@ EntityId World::Create(EntityId parent) {
 
 bool World::Destroy(EntityId entity) {
     if (!IsAlive(entity)) return false;
-    std::vector<EntityId> stack{ entity };
+    std::vector<EntityId> stack;
+    stack.reserve(8);
+    stack.push_back(entity);
     bool destroyed = false;
     while (!stack.empty()) {
         const EntityId id = stack.back();
