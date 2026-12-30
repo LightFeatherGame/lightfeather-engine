@@ -24,11 +24,11 @@ size_t SystemPageSize() noexcept {
 #endif
 }
 
-bool IsPowerOfTwo(size_t value) noexcept {
+constexpr bool IsPowerOfTwo(size_t value) noexcept {
     return value != 0 && (value & (value - 1)) == 0;
 }
 
-bool TryRoundUp(size_t value, size_t alignment, size_t& result) noexcept {
+constexpr bool TryRoundUp(size_t value, size_t alignment, size_t& result) noexcept {
     if (!IsPowerOfTwo(alignment) || value > (std::numeric_limits<size_t>::max)() - (alignment - 1)) {
         return false;
     }
