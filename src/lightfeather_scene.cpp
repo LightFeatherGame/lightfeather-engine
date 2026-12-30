@@ -105,7 +105,9 @@ bool World::Destroy(EntityId entity) {
         destroyed = true;
         for (EntityId child : slot->children) stack.push_back(child);
         const EntityId parent = slot->transform.parent;
-        if (parent.IsValid()) RemoveChildLink(parent, id);
+        // Only the root needs unlinking from an external parent; descendants' parents
+        // are already being destroyed and had their child lists cleared.
+        if (id == entity && parent.IsValid()) RemoveChildLink(parent, id);
         slot->children.clear();
         slot->transform = TransformComponent{};
         slot->alive = false;
